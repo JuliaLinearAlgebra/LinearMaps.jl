@@ -221,3 +221,27 @@ y = deepcopy(ya)
         end
     end
 end
+
+@testset "vector-backed products do not mutate their maps" begin
+    x = [1.0, 2.0, 3.0]
+    A = [1.0 2.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+    B = [1.0 0.0 0.0; 3.0 1.0 0.0; 0.0 0.0 1.0]
+    twoarg(M) = LinearMap{Float64}(x -> M * x, x -> M' * x, 3; ismutating=false)
+    for (F, G) in ((LinearMap(A), LinearMap(B)), (twoarg(A), twoarg(B))),
+            V in (LinearMap{Float64}, LinearMap)
+        maps = V[F, G]
+        P = prod(maps)
+        @test maps[1] === F && maps[2] === G # input is left untouched
+        @test P.maps !== maps
+        for _ in 1:2 # repeated application
+            @test P * x ≈ A * B * x
+            @test mul!(similar(x), P, x) ≈ A * B * x
+        end
+        for f in (transpose, adjoint)
+            @test f(P) * x ≈ f(A * B) * x
+            @test f(P) * x ≈ f(A * B) * x
+            @test P * x ≈ A * B * x
+        end
+        @test P.maps[1] === G && P.maps[2] === F
+    end
+end
