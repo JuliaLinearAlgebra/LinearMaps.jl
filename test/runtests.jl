@@ -4,7 +4,8 @@ using Test, Documenter, LinearMaps, Aqua
     Aqua.test_all(LinearMaps, piracies = (broken=true,))
 end
 
-doctest(LinearMaps)
+# doctest outputs contain `Int64`, so they only match on 64-bit systems
+Sys.WORD_SIZE == 64 && doctest(LinearMaps)
 
 include("linearmaps.jl")
 
