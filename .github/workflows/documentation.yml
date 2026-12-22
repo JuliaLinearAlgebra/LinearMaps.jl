@@ -7,6 +7,11 @@ on:
     tags: '*'
   pull_request:
 
+concurrency:
+  # Cancel outdated runs of pull requests, but never runs on master or tags.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
