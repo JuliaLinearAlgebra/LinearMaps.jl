@@ -27,7 +27,6 @@ using LinearMaps: LinearMapVector, LinearMapTuple
     @test mul!(zero([v v]), FCM, [v v]) == [F*v F*v]
     @test @inferred (F * F) * v == @inferred F * (F * v)
     @test @inferred (F * A) * v == @inferred F * (A * v)
-    @test LinearMaps._compositemul!(zero(F * A * v), F * A, v, zero(A*v)) ≈ (F * A) * v
     @test @inferred (A * F) * v == @inferred A * (F * v)
     @test @inferred A * (F * F) * v == @inferred A * (F * (F * v))
     F2 = F*F
@@ -134,7 +133,7 @@ using LinearMaps: LinearMapVector, LinearMapTuple
     w1 = im.*ones(ComplexF64, prod(sizes[1]))
     for i = N:-1:1
         v2 = prod(Lf[i:N]) * ones(prod(sizes[1]))
-        i < N && (y2 = LinearMaps._compositemul!(zero(v2), prod(Lf[i:N]), ones(prod(sizes[1]))))
+        i < N && (y2 = mul!(zero(v2), prod(Lf[i:N]), ones(prod(sizes[1]))))
         u2 = transpose(LinearMap(prod(Lt[N:-1:i]))) * ones(prod(sizes[1]))
         w2 = adjoint(LinearMap(prod(Lc[N:-1:i]))) * ones(prod(sizes[1]))
 
@@ -243,5 +242,57 @@ end
             @test P * x ≈ A * B * x
         end
         @test P.maps[1] === G && P.maps[2] === F
+    end
+end
+
+@testset "products do not reuse arrays returned by their maps" begin
+    x = [1.0, 2.0, 3.0]
+    L = LowerTriangular(ones(3, 3))
+    A, B, C = rand(3, 3), rand(3, 5), rand(5, 3)
+    Z = rand(ComplexF64, 3, 3)
+    workspace = zeros(3)
+    CS! = LinearMap{Float64}(cumsum!, 3; ismutating=true)
+    Id = LinearMap{Float64}(identity, 3) # returns its argument
+    W = LinearMap{Float64}(x -> (workspace .= 2 .* x; workspace), 3) # returns its workspace
+    LA, LB, LC, LZ = map(LinearMap, (A, B, C, Z))
+    for (maps, M) in (((CS!, LA, LA, Id), L * A * A),
+                      ((CS!, LB, LC, LA, Id), L * B * C * A),
+                      ((CS!, LA, Id, LA), L * A * A),
+                      ((CS!, LA, LA, Id, Id), L * A * A),
+                      ((CS!, LB, LC, LA, W), 2 * L * B * C * A),
+                      ((LA, LZ, LA, LA), A * Z * A * A)), # different eltypes
+            P in (prod(maps), prod(LinearMap[maps...]))
+        for _ in 1:2 # repeated application
+            @test P * x ≈ M * [1, 2, 3]
+            @test x == [1, 2, 3] # input is left untouched
+            @test length(workspace) == 3
+        end
+        X = [x 2x]
+        Y = ones(eltype(P), 3, 2)
+        @test mul!(copy(Y), P, X) ≈ M * X
+        for α in (0, 1, 2), β in (0, 1, 3)
+            @test mul!(copy(Y), P, X, α, β) ≈ M * X * α + Y * β
+        end
+        @test X == [1 2; 2 4; 3 6]
+    end
+end
+
+@testset "properties of products" begin
+    B = rand(ComplexF64, 3, 3)
+    LB = LinearMap(B)
+    S = LinearMap(B + transpose(B); issymmetric=true, ishermitian=false)
+    H = LinearMap(B + B'; ishermitian=true)
+    D = LinearMap(B * B' + I; ishermitian=true, isposdef=true)
+    for f in (identity, P -> prod(LinearMap[reverse(P.maps)...])) # tuple and vector
+        @test issymmetric(f(transpose(LB) * S * LB))
+        @test issymmetric(f(transpose(LB) * LB))
+        @test !issymmetric(f(LB' * S * LB))
+        @test ishermitian(f(LB' * H * LB))
+        @test ishermitian(f(LB' * LB))
+        @test !ishermitian(f(transpose(LB) * H * LB))
+        @test !ishermitian(f(LB' * LB * LB))
+        @test isposdef(f(D * D * D))
+        @test isposdef(f(D * D))
+        @test !isposdef(f(D * H * D))
     end
 end
