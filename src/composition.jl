@@ -20,7 +20,7 @@ Base.mapreduce(::typeof(identity), ::typeof(Base.mul_prod), maps::NonEmptyLinear
 Base.mapreduce(::typeof(identity), ::typeof(Base.mul_prod), maps::AbstractVector{<:LinearMap{T}}) where {T} =
     CompositeMap{T}(reverse(maps))
 
-MulStyle(A::CompositeMap) = MulStyle(A.maps...) === TwoArg() ? TwoArg() : ThreeArg()
+MulStyle(A::CompositeMap) = _mulstyle(A.maps) === TwoArg() ? TwoArg() : ThreeArg()
 
 # basic methods
 Base.size(A::CompositeMap) = (size(last(A.maps), 1), size(first(A.maps), 2))
