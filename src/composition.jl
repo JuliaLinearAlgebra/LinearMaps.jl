@@ -2,6 +2,7 @@ struct CompositeMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
     maps::As # stored in order of application to vector
     function CompositeMap{T, As}(maps::As) where {T, As}
         N = length(maps)
+        @assert N > 0 "CompositeMap constructor needs at least one LinearMap"
         for n in 2:N
             check_dim_mul(maps[n], maps[n-1])
         end

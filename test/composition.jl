@@ -197,6 +197,31 @@ mul!(deepcopy(ya), C, x)
 y = deepcopy(ya)
 @test (@allocated mul!(y, C, x)) == 0
 
+@testset "composition of zero or one map" begin
+    for maps in ((), LinearMap[], LinearMap{Float64}[])
+        @test_throws AssertionError LinearMaps.CompositeMap{Float64}(maps)
+    end
+    @test_throws AssertionError prod(LinearMap[])
+    @test_throws AssertionError prod(LinearMap{Float64}[])
+
+    A = Matrix(LowerTriangular(ones(3, 3)))
+    x = rand(3)
+    X = rand(3, 2)
+    FiveArgMap = LinearMap(A)
+    ThreeArgMap = LinearMap{Float64}(cumsum!, 3; ismutating=true)
+    TwoArgMap = LinearMap{Float64}(cumsum, 3; ismutating=false)
+    for L in (FiveArgMap, ThreeArgMap, TwoArgMap), maps in ((L,), [L], LinearMap[L])
+        C = LinearMaps.CompositeMap{Float64}(maps)
+        @test size(C) == (3, 3)
+        @test C * x ≈ A * x
+        @test Matrix(C) ≈ A
+        for z in (x, X)
+            @test mul!(similar(z), C, z) ≈ A * z
+            @test mul!(ones(size(z)), C, z, 2, 3) ≈ 2 * (A * z) .+ 3
+        end
+    end
+end
+
 @testset "vector-backed products do not mutate their maps" begin
     x = [1.0, 2.0, 3.0]
     A = [1.0 2.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]

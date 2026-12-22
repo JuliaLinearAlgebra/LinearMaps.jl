@@ -113,6 +113,15 @@ using LinearMaps: FiveArg, LinearMapTuple, LinearMapVector, FunctionMap
         LCI = LC + I
         @test (@allocated mul!(w, LCI, v, α, β)) == 0
     end
+    for Ls in (LinearMaps.LinearCombination{ComplexF64}((M,)), sum([M]))
+        @test Ls * v == M * v
+        @test mul!(copy(v), Ls, v, 2, 2) ≈ M * v * 2 + v * 2
+    end
+    for Ls in (LinearMaps.LinearCombination{ComplexF64}((CS,)), sum([CS]))
+        Ms = LowerTriangular(ones(ComplexF64, 10, 10))
+        @test Ls * v ≈ Ms * v
+        @test mul!(copy(v), Ls, v, 2, 2) ≈ Ms * v * 2 + v * 2
+    end
     # @test_throws ErrorException LinearMaps.LinearCombination{ComplexF64}((M, N), (1, 2, 3))
     @test @inferred size(3M + 2.0N) == size(A)
     # addition
@@ -141,4 +150,34 @@ using LinearMaps: FiveArg, LinearMapTuple, LinearMapVector, FunctionMap
     @test @inferred Array(A + M) == 2 * A
     @test @inferred Array(M - A) == 0 * A
     @test Array(A - M) == 0 * A
+end
+
+@testset "linear combinations of zero or one map" begin
+    for maps in ((), LinearMap[], LinearMap{Float64}[])
+        @test_throws AssertionError LinearMaps.LinearCombination{Float64}(maps)
+    end
+    @test_throws AssertionError sum(LinearMap[])
+    @test_throws AssertionError sum(LinearMap{Float64}[])
+
+    A = Matrix(LowerTriangular(ones(3, 3)))
+    x = rand(3)
+    X = rand(3, 2)
+    FiveArgMap = LinearMap(A)
+    ThreeArgMap = LinearMap{Float64}(cumsum!, 3; ismutating=true)
+    TwoArgMap = LinearMap{Float64}(cumsum, 3; ismutating=false)
+    for L in (FiveArgMap, ThreeArgMap, TwoArgMap), maps in ((L,), [L], LinearMap[L]),
+            T in (Float64, ComplexF64) # matching and promoted eltype
+        LC = LinearMaps.LinearCombination{T}(maps)
+        @test size(LC) == (3, 3)
+        @test LC * x ≈ A * x
+        @test Matrix(LC) ≈ A
+        @test mul!(ones(T, 3, 3), LC, 2) ≈ 2A
+        @test mul!(ones(T, 3, 3), LC, 2, 3, 2) ≈ 6A .+ 2
+        for z in (x, X)
+            @test mul!(ones(T, size(z)), LC, z) ≈ A * z
+            for α in (0, 1, 2), β in (0, 1, 2)
+                @test mul!(ones(T, size(z)), LC, z, α, β) ≈ α * (A * z) .+ β
+            end
+        end
+    end
 end

@@ -145,3 +145,9 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
         @test sparse(kronsum(sparse(A), B, A)) == Matrix(kronsum(sparse(A), B, A))
     end
 end
+
+@testset "empty Kronecker products" begin
+    for maps in ((), LinearMap[], LinearMap{Float64}[])
+        @test_throws AssertionError LinearMaps.KroneckerMap{Float64}(maps)
+    end
+end
