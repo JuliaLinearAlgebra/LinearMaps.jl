@@ -2,7 +2,7 @@ struct LinearCombination{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
     maps::As
     function LinearCombination{T, As}(maps::As) where {T, As<:LinearMapTupleOrVector}
         N = length(maps)
-        N > 0 || throw(ArgumentError("LinearCombination constructor needs at least one LinearMap"))
+        @assert N > 0 "LinearCombination constructor needs at least one LinearMap"
         ax = axes(maps[1])
         for n in eachindex(maps)
             A = maps[n]
