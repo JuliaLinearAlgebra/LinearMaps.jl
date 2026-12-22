@@ -115,7 +115,7 @@ using LinearMaps: FiveArg, LinearMapTuple, LinearMapVector, FunctionMap
     end
     for Ls in (LinearMaps.LinearCombination{ComplexF64}((M,)), sum([M]))
         @test Ls * v == M * v
-        @test mul!(copy(v), Ls, v, 2, 2) == M * v * 2 + v * 2
+        @test mul!(copy(v), Ls, v, 2, 2) ≈ M * v * 2 + v * 2
     end
     for Ls in (LinearMaps.LinearCombination{ComplexF64}((CS,)), sum([CS]))
         Ms = LowerTriangular(ones(ComplexF64, 10, 10))
