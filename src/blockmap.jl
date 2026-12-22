@@ -21,7 +21,7 @@ BlockMap{T}(maps::As, rows::Rs) where {T, As<:LinearMapTupleOrVector, Rs} =
 BlockMap(maps::As, rows::Rs) where {As<:LinearMapTupleOrVector, Rs} =
     BlockMap{promote_type(map(eltype, maps)...), As, Rs}(maps, rows)
 
-MulStyle(A::BlockMap) = MulStyle(A.maps...)
+MulStyle(A::BlockMap) = _mulstyle(A.maps)
 
 function _getranges(maps, dim, inds=1:length(maps))
     ends = map(i -> size(maps[i], dim)::Int, inds)
@@ -524,7 +524,7 @@ Base.cat
 
 Base.size(A::BlockDiagonalMap) = (last(last(A.rowranges)), last(last(A.colranges)))
 
-MulStyle(A::BlockDiagonalMap) = MulStyle(A.maps...)
+MulStyle(A::BlockDiagonalMap) = _mulstyle(A.maps)
 
 LinearAlgebra.issymmetric(A::BlockDiagonalMap) = all(issymmetric, A.maps)
 LinearAlgebra.ishermitian(A::BlockDiagonalMap) = all(ishermitian, A.maps)

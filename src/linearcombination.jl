@@ -21,7 +21,7 @@ Base.mapreduce(::typeof(identity), ::typeof(Base.add_sum), maps::NonEmptyLinearM
 Base.mapreduce(::typeof(identity), ::typeof(Base.add_sum), maps::AbstractVector{<:LinearMap{T}}) where {T} =
     LinearCombination{T}(maps)
 
-MulStyle(A::LinearCombination) = MulStyle(A.maps...)
+MulStyle(A::LinearCombination) = _mulstyle(A.maps)
 
 # basic methods
 Base.size(A::LinearCombination) = size(A.maps[1])
@@ -79,7 +79,7 @@ LinearAlgebra.adjoint(A::LinearCombination) =
 # multiplication with vectors & matrices
 function Base.:(*)(A::LinearCombination, x::AbstractVector)
     midmaps = _tail(_front(A.maps))
-    if !isempty(midmaps) && MulStyle(midmaps...) === TwoArg()
+    if !isempty(midmaps) && _mulstyle(midmaps) === TwoArg()
         mapreduce(L -> L * x, Base.add_sum, A.maps)
     else
         invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
@@ -88,7 +88,7 @@ end
 function Base.:(*)(A::LinearCombination{T,<:Union{Tuple{Vararg{LinearMap{T}}},AbstractVector{<:LinearMap{T}}}},
                     x::AbstractVector) where {T}
     midmaps = _tail(_front(A.maps))
-    if (!isempty(midmaps) && MulStyle(midmaps...) === TwoArg()) || MulStyle(A) === TwoArg()
+    if (!isempty(midmaps) && _mulstyle(midmaps) === TwoArg()) || MulStyle(A) === TwoArg()
         mapreduce(L -> L * x, (x, y) -> x .+= y, A.maps)
     else
         invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
@@ -98,7 +98,7 @@ end
 for In in (AbstractVector, AbstractMatrix)
     @eval function _unsafe_mul!(y, A::LinearCombination, x::$In)
         _unsafe_mul!(y, first(A.maps), x)
-        _mul!(MulStyle(_tail(A.maps)...), y, A, x, true)
+        _mul!(_mulstyle(_tail(A.maps)), y, A, x, true)
         return y
     end
     @eval function _unsafe_mul!(y, A::LinearCombination, x::$In, α, β)

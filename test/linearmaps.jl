@@ -131,4 +131,30 @@ end
     @test MulStyle(A, Q) === MulStyle(Q, A) === ThreeArg()
     @test MulStyle(A, F) === MulStyle(F, A) === TwoArg()
     @test MulStyle(Q, F) === MulStyle(F, Q) === ThreeArg()
+    for maps in ((A,), (A, F), (F, A), (A, F, Q), (Q, F, A), (F, F))
+        @test LinearMaps._mulstyle(LinearMap[maps...]) === LinearMaps._mulstyle(maps) === MulStyle(maps...)
+    end
+end
+
+struct OutOfPlaceMap <: LinearMap{Float64} end
+Base.size(::OutOfPlaceMap) = (3, 3)
+LinearMaps.MulStyle(::OutOfPlaceMap) = TwoArg()
+Base.:(*)(::OutOfPlaceMap, x::AbstractVector) = 2x
+
+@testset "custom map with out-of-place multiplication only" begin
+    A = OutOfPlaceMap()
+    x = rand(3)
+    X = rand(3, 2)
+    @test A * x == 2x
+    @test mul!(similar(x), A, x) == 2x
+    @test mul!(ones(3), A, x, 2, 3) ≈ 4x .+ 3
+    @test mul!(similar(X), A, X) == 2X
+    @test Matrix(A) == 2I
+    @test mul!(similar(x), A + A, x) ≈ 4x
+    @test mul!(similar(x), A * A, x) ≈ 4x
+end
+
+@testset "eltype" begin
+    A = LinearMap(rand(ComplexF32, 2, 2))
+    @test @inferred(eltype(A)) === eltype(typeof(A)) === eltype(LinearMap{ComplexF32}) === ComplexF32
 end

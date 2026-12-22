@@ -26,16 +26,13 @@ const LinearMapTupleOrVector = Union{LinearMapTuple,LinearMapVector}
 const NonEmptyLinearMapTuple = Tuple{LinearMap,Vararg{LinearMap}}
 const NonEmptyLinearMapTupleOrVector = Union{NonEmptyLinearMapTuple,LinearMapVector}
 
-Base.eltype(::LinearMap{T}) where {T} = T
+Base.eltype(::Type{<:LinearMap{T}}) where {T} = T
 
 # conversion to LinearMap
 Base.convert(::Type{LinearMap}, A::LinearMap) = A
 Base.convert(::Type{LinearMap}, A::AbstractVecOrMatOrQ) = LinearMap(A)
 
-convert_to_lmaps() = ()
-convert_to_lmaps(A) = (convert(LinearMap, A),)
-@inline convert_to_lmaps(A, B, Cs...) =
-    (convert(LinearMap, A), convert(LinearMap, B), convert_to_lmaps(Cs...)...)
+convert_to_lmaps(As...) = map(A -> convert(LinearMap, A), As)
 
 abstract type MulStyle end
 
@@ -56,6 +53,9 @@ MulStyle(::LinearMap) = ThreeArg() # default
 MulStyle(::AbstractVecOrMat) = FiveArg()
 MulStyle(::AbstractQ) = ThreeArg()
 MulStyle(A::LinearMap, As::LinearMap...) = MulStyle(MulStyle(A), MulStyle(As...))
+# combined MulStyle of a collection of maps; avoid splatting of (potentially long) vectors
+_mulstyle(maps::LinearMapTuple) = MulStyle(maps...)
+_mulstyle(maps::LinearMapVector) = mapreduce(MulStyle, MulStyle, maps; init=FiveArg())
 
 Base.isreal(A::LinearMap) = eltype(A) <: Real
 LinearAlgebra.issymmetric(::LinearMap) = false # default assumptions
@@ -103,9 +103,6 @@ _combine(As::LinearMapVector, B::LinearMap) = Base.vect(As..., B)
 _combine(As::LinearMapVector, Bs::LinearMapTuple) = Base.vect(As..., Bs...)
 _combine(As::LinearMapTuple, Bs::LinearMapVector) = Base.vect(As..., Bs...)
 _combine(As::LinearMapVector, Bs::LinearMapVector) = Base.vect(As..., Bs...)
-
-_reverse!(As::LinearMapTuple) = reverse(As)
-_reverse!(As::LinearMapVector) = reverse!(As)
 
 # The (internal) multiplication logic is as follows:
 #  - `*(A, x)` calls `mul!(y, A, x)` for appropriately-sized y
@@ -264,6 +261,9 @@ function mul!(y::AbstractMatrix, A::LinearMap, s::Number, α::Number, β::Number
 end
 
 _unsafe_mul!(y, A::MapOrVecOrMat, x) = mul!(y, A, x)
+# TwoArg maps may only provide out-of-place multiplication, in which case mul! ends up here
+_unsafe_mul!(y, A::LinearMap, x::AbstractVector) =
+    MulStyle(A) === TwoArg() ? copyto!(y, A * x) : mul!(y, A, x)
 _unsafe_mul!(y, A::AbstractVecOrMat, x, α, β) = mul!(y, A, x, α, β)
 _unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat) = mul!(X, Y, A)
 _unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat, α, β) = mul!(X, Y, A, α, β)
@@ -274,31 +274,15 @@ _unsafe_mul!(Y, A::LinearMap, s::Number) = _generic_map_mul!(Y, A, s)
 _unsafe_mul!(Y, A::LinearMap, s::Number, α, β) = _generic_map_mul!(Y, A, s, α, β)
 
 function _generic_map_mul!(y, A, x::AbstractVector, α, β)
-    # this function needs to call mul! for, e.g.,  AdjointMap{...,<:CustomMap}
-    if isone(α)
-        iszero(β) && return mul!(y, A, x)
-        z = A * x
-        if isone(β)
-            y .+= z
-        else
-            y .= y.*β .+ z
-        end
-        return y
-    elseif iszero(α)
-        iszero(β) && return fill!(y, zero(eltype(y)))
-        isone(β) && return y
-        # β != 0, 1
-        return rmul!(y, β)
-    else # α != 0, 1
-        iszero(β) && return rmul!(mul!(y, A, x), α)
-        z = A * x
-        if isone(β)
-            y .+= z .* α
-        else
-            y .= y .* β .+ z .* α
-        end
-        return y
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    if iszero(β)
+        # this function needs to call mul! for, e.g.,  AdjointMap{...,<:CustomMap}
+        mul!(y, A, x)
+        return isone(α) ? y : rmul!(y, α)
     end
+    z = A * x
+    y .= y .* β .+ z .* α
+    return y
 end
 function _generic_map_mul!(Y, A, X::AbstractMatrix)
     for (Xi, Yi) in zip(eachcol(X), eachcol(Y))
@@ -357,7 +341,7 @@ include("trace.jl")
 """
     LinearMap(A::LinearMap; kwargs...)::WrappedMap
     LinearMap(A::AbstractVecOrMatOrQ; kwargs...)::WrappedMap
-    LinearMap(J::UniformScaling, M::Int)::UniformScalingMap
+    LinearMap(J::UniformScaling, M::Int, N::Int = M)::UniformScalingMap
     LinearMap{T=Float64}(f, [fc,], M::Int, N::Int = M; kwargs...)::FunctionMap
     LinearMap(A::MapOrVecOrMat, dims::Dims{2}, index::NTuple{2, AbstractVector{Int}})::EmbeddedMap
     LinearMap(A::MapOrVecOrMat, dims::Dims{2}; offset::Dims{2})::EmbeddedMap
@@ -366,7 +350,8 @@ Construct a linear map object, either
 
 1. from an existing `LinearMap` or `AbstractVecOrMat`/`AbstractQ` `A`, with the purpose of
   redefining its properties via the keyword arguments `kwargs`, see below;
-2. a `UniformScaling` object `J` with specified (square) dimension `M`;
+2. a `UniformScaling` object `J` with specified (square) dimension `M` (`N`, if given, must
+  equal `M`);
 3. from a function or callable object `f`;
 4. from an existing `LinearMap` or `AbstractVecOrMat`/`AbstractQ` `A`, embedded in a larger
    zero map.
@@ -409,6 +394,7 @@ again) `L[offset[1] .+ axes(A, 1), offset[2] .+ axes(A, 2)] == A`.
 """
 LinearMap(A::MapOrVecOrMat; kwargs...) = WrappedMap(A; kwargs...)
 LinearMap(J::UniformScaling, M::Int) = UniformScalingMap(J.λ, M)
+LinearMap(J::UniformScaling, M::Int, N::Int) = UniformScalingMap(J.λ, M, N)
 LinearMap(f, M::Int; kwargs...) = LinearMap{Float64}(f, M; kwargs...)
 LinearMap(f, M::Int, N::Int; kwargs...) = LinearMap{Float64}(f, M, N; kwargs...)
 LinearMap(f, fc, M::Int; kwargs...) = LinearMap{Float64}(f, fc, M; kwargs...)
@@ -420,6 +406,8 @@ LinearMap(A::MapOrVecOrMat, dims::Dims{2}; offset::Dims{2}) =
     EmbeddedMap(convert(LinearMap, A), dims; offset=offset)
 
 LinearMap{T}(A::MapOrVecOrMat; kwargs...) where {T} = WrappedMap{T}(A; kwargs...)
+LinearMap{T}(J::UniformScaling, M::Int, N::Int = M) where {T} =
+    UniformScalingMap(convert(T, J.λ), M, N)
 LinearMap{T}(f, args...; kwargs...) where {T} = FunctionMap{T}(f, args...; kwargs...)
 
 @static if !isdefined(Base, :get_extension)
