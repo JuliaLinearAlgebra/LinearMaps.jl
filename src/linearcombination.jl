@@ -141,7 +141,7 @@ end
 
 function _unsafe_mul!(M, L::LinearCombination, s::Number)
     _unsafe_mul!(M, first(L.maps), s)
-    _mul!(MulStyle(L), M, L, s, true)
+    length(L.maps) > 1 && _mul!(MulStyle(L), M, L, s, true)
     return M
 end
 
