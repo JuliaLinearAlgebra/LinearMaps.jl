@@ -113,6 +113,15 @@ using LinearMaps: FiveArg, LinearMapTuple, LinearMapVector, FunctionMap
         LCI = LC + I
         @test (@allocated mul!(w, LCI, v, α, β)) == 0
     end
+    for Ls in (sum((M,)), sum([M]))
+        @test Ls * v == M * v
+        @test mul!(copy(v), Ls, v, 2, 2) == M * v * 2 + v * 2
+    end
+    for Ls in (sum((CS,)), sum([CS]))
+        Ms = LowerTriangular(ones(ComplexF64, 10, 10))
+        @test Ls * v ≈ Ms * v
+        @test mul!(copy(v), Ls, v, 2, 2) ≈ Ms * v * 2 + v * 2
+    end
     # @test_throws ErrorException LinearMaps.LinearCombination{ComplexF64}((M, N), (1, 2, 3))
     @test @inferred size(3M + 2.0N) == size(A)
     # addition
