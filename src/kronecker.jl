@@ -1,6 +1,7 @@
 struct KroneckerMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
     maps::As
     function KroneckerMap{T}(maps::LinearMapTupleOrVector) where {T}
+        @assert length(maps) > 0 "KroneckerMap constructor needs at least one LinearMap"
         for TA in Base.Iterators.map(eltype, maps)
             promote_type(T, TA) == T ||
                 error("eltype $TA cannot be promoted to $T in KroneckerMap constructor")

@@ -7,6 +7,7 @@ struct BlockMap{T,
     colranges::Vector{UnitRange{Int}}
     function BlockMap{T,As,Rs}(maps::As, rows::Rs) where
                 {T, As<:LinearMapTupleOrVector, Rs<:Tuple{Vararg{Int}}}
+        @assert length(maps) > 0 "BlockMap constructor needs at least one LinearMap"
         for TA in Base.Generator(eltype, maps)
             promote_type(T, TA) == T ||
                 error("eltype $TA cannot be promoted to $T in BlockMap constructor")
@@ -477,6 +478,7 @@ struct BlockDiagonalMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
     rowranges::Vector{UnitRange{Int}}
     colranges::Vector{UnitRange{Int}}
     function BlockDiagonalMap{T, As}(maps::As) where {T, As<:LinearMapTupleOrVector}
+        @assert length(maps) > 0 "BlockDiagonalMap constructor needs at least one LinearMap"
         for TA in Base.Generator(eltype, maps)
             promote_type(T, TA) == T ||
                 error("eltype $TA cannot be promoted to $T in BlockDiagonalMap constructor")

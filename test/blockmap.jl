@@ -298,3 +298,22 @@ using LinearMaps: FiveArg
         end
     end
 end
+
+@testset "block maps of zero or one map" begin
+    for maps in ((), LinearMap[], LinearMap{Float64}[])
+        @test_throws AssertionError LinearMaps.BlockMap{Float64}(maps, (0,))
+        @test_throws AssertionError LinearMaps.BlockDiagonalMap{Float64}(maps)
+    end
+    @test_throws AssertionError LinearMaps.BlockDiagonalMap()
+
+    A = rand(3, 2)
+    x = rand(2)
+    L = LinearMap(A)
+    for maps in ((L,), [L]), B in (LinearMaps.BlockMap{Float64}(maps, (1,)),
+                                   LinearMaps.BlockDiagonalMap{Float64}(maps))
+        @test size(B) == (3, 2)
+        @test Matrix(B) == A
+        @test B * x ≈ A * x
+        @test mul!(ones(3), B, x, 2, 3) ≈ 2 * (A * x) .+ 3
+    end
+end
