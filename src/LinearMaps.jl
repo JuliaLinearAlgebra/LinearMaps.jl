@@ -94,6 +94,9 @@ _front(As::AbstractVector) = @inbounds @views As[begin:end-1]
 _tail(As::Tuple) = Base.tail(As)
 _tail(As::AbstractVector) = @inbounds @views As[begin+1:end]
 
+# elementwise comparison, independent of the storage type (tuple or vector)
+_equalmaps(As, Bs) = length(As) == length(Bs) && all(((A, B),) -> A == B, zip(As, Bs))
+
 _combine(A::LinearMap, B::LinearMap) = tuple(A, B)
 _combine(A::LinearMap, Bs::LinearMapTuple) = tuple(A, Bs...)
 _combine(As::LinearMapTuple, B::LinearMap) = tuple(As..., B)

@@ -275,7 +275,7 @@ end
 ############
 
 Base.:(==)(A::BlockMap, B::BlockMap) =
-    (eltype(A) == eltype(B) && all(A.maps .== B.maps) && all(A.rows .== B.rows))
+    (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps) && A.rows == B.rows)
 
 ############
 # multiplication helper functions
@@ -537,7 +537,7 @@ LinearAlgebra.transpose(A::BlockDiagonalMap{T}) where {T} =
     BlockDiagonalMap{T}(map(transpose, A.maps))
 
 Base.:(==)(A::BlockDiagonalMap, B::BlockDiagonalMap) =
-    (eltype(A) == eltype(B) && all(A.maps .== B.maps))
+    (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 for In in (AbstractVector, AbstractMatrix, Number)
     @eval begin
