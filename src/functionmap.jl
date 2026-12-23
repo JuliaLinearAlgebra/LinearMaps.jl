@@ -22,7 +22,7 @@ Accepted keyword arguments and their default values are as in the [`LinearMap`](
 constructor.
 
 # Examples
-```jldoctest
+```jldoctest; setup=(using LinearMaps)
 julia> F = FunctionMap{Int64,false}(cumsum, 2)
 2×2 FunctionMap{Int64,false}(cumsum; issymmetric=false, ishermitian=false, isposdef=false)
 
@@ -35,6 +35,7 @@ julia> Matrix(F)
 2×2 Matrix{Int64}:
  1  0
  1  1
+```
 """
 function FunctionMap{T,iip}(f::F1, fc::F2, M::Int, N::Int;
     issymmetric::Bool = false,
@@ -49,14 +50,8 @@ FunctionMap{T,iip}(f, M::Int, N::Int=M; kwargs...) where {T, iip} =
 FunctionMap{T,iip}(f, fc, M::Int; kwargs...) where {T, iip} =
     FunctionMap{T,iip}(f, fc, M, M; kwargs...)
 
-FunctionMap{T}(f, fc, M::Int, N::Int; ismutating::Bool = _ismutating(f), kwargs...) where {T} =
-    FunctionMap{T, ismutating}(f, fc, M, N; kwargs...)
-FunctionMap{T}(f, M::Int; ismutating::Bool = _ismutating(f), kwargs...) where {T} =
-    FunctionMap{T, ismutating}(f, nothing, M, M; kwargs...)
-FunctionMap{T}(f, M::Int, N::Int; ismutating::Bool = _ismutating(f), kwargs...) where {T} =
-    FunctionMap{T, ismutating}(f, nothing, M, N; kwargs...)
-FunctionMap{T}(f, fc, M::Int; ismutating::Bool = _ismutating(f), kwargs...) where {T} =
-    FunctionMap{T, ismutating}(f, fc, M, M; kwargs...)
+FunctionMap{T}(f, args...; ismutating::Bool = _ismutating(f), kwargs...) where {T} =
+    FunctionMap{T, ismutating}(f, args...; kwargs...)
 
 const OOPFunctionMap{T,F1,F2} = FunctionMap{T,F1,F2,false}
 const IIPFunctionMap{T,F1,F2} = FunctionMap{T,F1,F2,true}
@@ -69,96 +64,64 @@ LinearAlgebra.isposdef(A::FunctionMap)    = A._isposdef
 MulStyle(::OOPFunctionMap) = TwoArg()
 MulStyle(::IIPFunctionMap) = ThreeArg()
 @deprecate ismutating(A::FunctionMap) (a -> (MulStyle(a) === ThreeArg()))(A) false
-_ismutating(f) = first(methods(f)).nargs == 3
+# f is considered mutating if it can be called with two, but not with a single argument
+function _ismutating(f)
+    nargs = [m.nargs - 1 for m in methods(f)] # don't count f itself
+    return 2 in nargs && !(1 in nargs)
+end
 
 # multiplication with vector
 const TransposeFunctionMap = TransposeMap{<:Any, <:FunctionMap}
 const AdjointFunctionMap = AdjointMap{<:Any, <:FunctionMap}
 
-@inline function _apply_fun(::MulStyle, f!, x, m, T)
-    y = similar(x, T, m)
-    f!(y, x)
-    return y
-end
-@inline function _apply_fun(::TwoArg, f, x, m, _)
-    y = f(x)
-    length(y) == m || throw(DimensionMismatch())
-    return y
-end
-
-function Base.:(*)(A::FunctionMap, x::AbstractVector)
-    length(x) == size(A, 2) || throw(DimensionMismatch())
-    T = promote_type(eltype(A), eltype(x))
-    return _apply_fun(MulStyle(A), A.f, x, size(A, 1), T)
-end
-function Base.:(*)(A::AdjointFunctionMap, x::AbstractVector)
-    Afun = A.lmap
-    ishermitian(Afun) && return Afun*x
-    length(x) == size(A, 2) || throw(DimensionMismatch())
-    T = promote_type(eltype(A), eltype(x))
-    if Afun.fc !== nothing
-        return _apply_fun(MulStyle(Afun), Afun.fc, x, size(A, 1), T)
-    elseif issymmetric(Afun) # but !isreal(A), Afun.f can be used
-        y = _apply_fun(MulStyle(Afun), Afun.f, conj(x), size(A, 1), T)
-        conj!(y)
-        return y
-    else
-        error("adjoint not implemented for $(A.lmap)")
-    end
-end
-function Base.:(*)(A::TransposeFunctionMap, x::AbstractVector)
-    Afun = A.lmap
-    (issymmetric(Afun) || (isreal(A) && ishermitian(Afun))) && return Afun*x
-    length(x) == size(A, 2) || throw(DimensionMismatch())
-    T = promote_type(eltype(A), eltype(x))
-    if Afun.fc !== nothing
-        z = !isreal(A) ? conj(x) : x
-        y = _apply_fun(MulStyle(Afun), Afun.fc, z, size(A, 1), T)
-        !isreal(A) && conj!(y)
-    elseif ishermitian(Afun) # but !isreal(A), Afun.f can be used
-        y = _apply_fun(MulStyle(Afun), Afun.f, conj(x), size(A, 1), T)
-        conj!(y)
-    else
-        error("transpose not implemented for $(A.lmap)")
-    end
-    return y
-end
-
-_unsafe_mul!(y, A::OOPFunctionMap, x::AbstractVector) = copyto!(y, A.f(x))
-_unsafe_mul!(y, A::IIPFunctionMap, x::AbstractVector) = (A.f(y, x); return y)
-
-function _unsafe_mul!(y, At::TransposeFunctionMap, x::AbstractVector)
-    A = At.lmap
-    (issymmetric(A) || (isreal(A) && ishermitian(A))) && return _unsafe_mul!(y, A, x)
-    if A.fc !== nothing
-        if !isreal(A)
-            x = conj(x)
-        end
-        MulStyle(A) === TwoArg() ? copyto!(y, A.fc(x)) : A.fc(y, x)
-        if !isreal(A)
-            conj!(y)
-        end
-        return y
-    elseif ishermitian(A) # but !isreal(A)
-        _unsafe_mul!(y, A, conj(x))
-        conj!(y)
-        return y
-    else
-        error("transpose not implemented for $A")
-    end
-end
-
-function _unsafe_mul!(y, Ac::AdjointFunctionMap, x::AbstractVector)
+# Call `apply(f, c)`, where `f` is the function that yields the action of `A`, either
+# directly (`c == false`), or by `x -> conj(f(conj(x)))` (`c == true`)
+_withfunction(apply, A::FunctionMap) = apply(A.f, false)
+function _withfunction(apply, Ac::AdjointFunctionMap)
     A = Ac.lmap
-    ishermitian(A) && return _unsafe_mul!(y, A, x)
-    if A.fc !== nothing
-        MulStyle(A) === TwoArg() ? copyto!(y, A.fc(x)) : A.fc(y, x)
+    ishermitian(A) && return apply(A.f, false)
+    A.fc !== nothing && return apply(A.fc, false)
+    issymmetric(A) && return apply(A.f, true)
+    error("adjoint not implemented for $A")
+end
+function _withfunction(apply, At::TransposeFunctionMap)
+    A = At.lmap
+    (issymmetric(A) || (isreal(A) && ishermitian(A))) && return apply(A.f, false)
+    A.fc !== nothing && return apply(A.fc, !isreal(A))
+    ishermitian(A) && return apply(A.f, true)
+    error("transpose not implemented for $A")
+end
+
+# check the result of an out-of-place function, which may be a number if m == 1
+_checklength(y::Number, m) = _checklength([y], m)
+function _checklength(y, m)
+    length(y) == m ||
+        throw(DimensionMismatch("function returned $(length(y)) elements, expected $m"))
+    return y
+end
+
+for Typ in (FunctionMap, AdjointFunctionMap, TransposeFunctionMap)
+    @eval function Base.:(*)(A::$Typ, x::AbstractVector)
+        M, N = size(A)
+        length(x) == N ||
+            throw(DimensionMismatch("second dimension of A, $N, does not match length of x, $(length(x))"))
+        return _withfunction(A) do f, c
+            z = c ? conj(x) : x
+            if MulStyle(A) === TwoArg()
+                y = _checklength(f(z), M)
+            else
+                y = similar(x, promote_type(eltype(A), eltype(x)), M)
+                f(y, z)
+            end
+            return c ? conj!(y) : y
+        end
+    end
+    @eval function _unsafe_mul!(y, A::$Typ, x::AbstractVector)
+        _withfunction(A) do f, c
+            z = c ? conj(x) : x
+            MulStyle(A) === TwoArg() ? copyto!(y, _checklength(f(z), length(y))) : f(y, z)
+            c && conj!(y)
+        end
         return y
-    elseif issymmetric(A) # but !isreal(A)
-        _unsafe_mul!(y, A, conj(x))
-        conj!(y)
-        return y
-    else
-        error("adjoint not implemented for $A")
     end
 end
