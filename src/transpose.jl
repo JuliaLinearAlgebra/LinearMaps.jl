@@ -64,7 +64,7 @@ for (Typ, prop, text) in ((AdjointMap, ishermitian, "adjoint"), (TransposeMap, i
                 _unsafe_mul!(y, A.lmap, x) : _generic_map_mul!(y, A, x)
 
         @eval _unsafe_mul!(y, A::$Typ, x::$In, α, β) =
-            ishermitian(A.lmap) ?
+            $prop(A.lmap) ?
                 _unsafe_mul!(y, A.lmap, x, α, β) : _generic_map_mul!(y, A, x, α, β)
     end
 end
