@@ -170,10 +170,10 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
     if !(eltype(A) <: RealOrComplex && eltype(B) <: RealOrComplex && eltype(X) <: RealOrComplex)
         # numbers may not commute: apply B first, and multiply by A from the left
         temp = similar(Y, (mb, na * k))
-        _unsafe_mul!(temp, B, reshape(X, (nb, na * k)))
+        _unsafe_mul!(temp, B, _reshape(X, (nb, na * k)))
         _rightmul!((Yj, Tj, A) -> _unsafe_mul!(transpose(Yj), A, transpose(Tj)), Y, temp, A, mb, k)
     elseif A isa UniformScalingMap
-        _unsafe_mul!(reshape(Y, (mb, ma * k)), B, reshape(X, (nb, na * k)))
+        _unsafe_mul!(_reshape(Y, (mb, ma * k)), B, _reshape(X, (nb, na * k)))
         isone(A.λ) || rmul!(Y, A.λ)
     elseif B isa UniformScalingMap
         _rightmul!(_mul_transpose!, Y, X, A, mb, k)
@@ -182,14 +182,18 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
     elseif nb * ma <= mb * na
         temp = similar(Y, (nb, ma * k))
         _rightmul!(_mul_transpose!, temp, X, A, nb, k)
-        _unsafe_mul!(reshape(Y, (mb, ma * k)), B, temp)
+        _unsafe_mul!(_reshape(Y, (mb, ma * k)), B, temp)
     else
         temp = similar(Y, (mb, na * k))
-        _unsafe_mul!(temp, B, reshape(X, (nb, na * k)))
+        _unsafe_mul!(temp, B, _reshape(X, (nb, na * k)))
         _rightmul!(_mul_transpose!, Y, temp, A, mb, k)
     end
     return Y
 end
+
+# avoid allocating a new array if the shape is right already
+_reshape(X::AbstractArray, dims) = reshape(X, dims)
+_reshape(X::Matrix, dims) = size(X) == dims ? X : reshape(X, dims)
 
 _mul_transpose!(Y, X, A) = _unsafe_mul!(Y, X, transpose(A))
 
@@ -197,9 +201,9 @@ _mul_transpose!(Y, X, A) = _unsafe_mul!(Y, X, transpose(A))
 @inline function _rightmul!(mul!::F, Y, X, A, m, k) where {F}
     ma, na = size(A)
     if k == 1
-        mul!(reshape(Y, (m, ma)), reshape(X, (m, na)), A)
+        mul!(_reshape(Y, (m, ma)), _reshape(X, (m, na)), A)
     else
-        Ys, Xs = reshape(Y, (m, ma * k)), reshape(X, (m, na * k))
+        Ys, Xs = _reshape(Y, (m, ma * k)), _reshape(X, (m, na * k))
         for j in 1:k
             @views mul!(Ys[:, (j-1)*ma+1:j*ma], Xs[:, (j-1)*na+1:j*na], A)
         end
