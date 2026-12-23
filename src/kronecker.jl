@@ -2,10 +2,9 @@ struct KroneckerMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
     maps::As
     function KroneckerMap{T}(maps::LinearMapTupleOrVector) where {T}
         @assert length(maps) > 0 "KroneckerMap constructor needs at least one LinearMap"
-        for TA in Base.Iterators.map(eltype, maps)
-            promote_type(T, TA) == T ||
-                error("eltype $TA cannot be promoted to $T in KroneckerMap constructor")
-        end
+        # maps are constructed during multiplication, so let the compiler elide this for tuples
+        all(A -> promote_type(T, eltype(A)) == T, maps) ||
+            error("eltypes $(map(eltype, maps)) cannot be promoted to $T in KroneckerMap constructor")
         return new{T,typeof(maps)}(maps)
     end
 end
@@ -165,28 +164,45 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
 # multiplication helper functions
 #################
 
-# Y = B * X * transpose(A)
-function _kronmul!(Y, B, X, A)
+# Y = (A ⊗ B) * X, where X has k columns, using (A ⊗ B) * vec(Z) = vec(B * Z * transpose(A))
+@inline function _kronmul!(Y, A, B, X, k)
+    (ma, na), (mb, nb) = size(A), size(B)
     if !(eltype(A) <: RealOrComplex && eltype(B) <: RealOrComplex && eltype(X) <: RealOrComplex)
         # numbers may not commute: apply B first, and multiply by A from the left
-        temp = similar(Y, (size(B, 1), size(A, 2)))
-        _unsafe_mul!(temp, B, X)
-        _unsafe_mul!(transpose(Y), A, transpose(temp))
+        temp = similar(Y, (mb, na * k))
+        _unsafe_mul!(temp, B, reshape(X, (nb, na * k)))
+        _rightmul!((Yj, Tj, A) -> _unsafe_mul!(transpose(Yj), A, transpose(Tj)), Y, temp, A, mb, k)
     elseif A isa UniformScalingMap
-        _unsafe_mul!(Y, B, X)
+        _unsafe_mul!(reshape(Y, (mb, ma * k)), B, reshape(X, (nb, na * k)))
         isone(A.λ) || rmul!(Y, A.λ)
     elseif B isa UniformScalingMap
-        _unsafe_mul!(Y, X, transpose(A))
+        _rightmul!(_mul_transpose!, Y, X, A, mb, k)
         isone(B.λ) || lmul!(B.λ, Y)
     # minimize intermediate memory allocation
-    elseif size(B, 2) * size(A, 1) <= size(B, 1) * size(A, 2)
-        temp = similar(Y, (size(B, 2), size(A, 1)))
-        _unsafe_mul!(temp, X, transpose(A))
-        _unsafe_mul!(Y, B, temp)
+    elseif nb * ma <= mb * na
+        temp = similar(Y, (nb, ma * k))
+        _rightmul!(_mul_transpose!, temp, X, A, nb, k)
+        _unsafe_mul!(reshape(Y, (mb, ma * k)), B, temp)
     else
-        temp = similar(Y, (size(B, 1), size(A, 2)))
-        _unsafe_mul!(temp, B, X)
-        _unsafe_mul!(Y, temp, transpose(A))
+        temp = similar(Y, (mb, na * k))
+        _unsafe_mul!(temp, B, reshape(X, (nb, na * k)))
+        _rightmul!(_mul_transpose!, Y, temp, A, mb, k)
+    end
+    return Y
+end
+
+_mul_transpose!(Y, X, A) = _unsafe_mul!(Y, X, transpose(A))
+
+# apply mul!(Yⱼ, Xⱼ, A) to the k consecutive blocks Yⱼ and Xⱼ of Y and X with m rows each
+@inline function _rightmul!(mul!::F, Y, X, A, m, k) where {F}
+    ma, na = size(A)
+    if k == 1
+        mul!(reshape(Y, (m, ma)), reshape(X, (m, na)), A)
+    else
+        Ys, Xs = reshape(Y, (m, ma * k)), reshape(X, (m, na * k))
+        for j in 1:k
+            @views mul!(Ys[:, (j-1)*ma+1:j*ma], Xs[:, (j-1)*na+1:j*na], A)
+        end
     end
     return Y
 end
@@ -195,7 +211,7 @@ const VectorMap{T} = WrappedMap{T,<:AbstractVector}
 const AdjOrTransVectorMap{T} = WrappedMap{T,<:LinearAlgebra.AdjOrTransAbsVec}
 
 #################
-# multiplication with vectors
+# multiplication with vectors & matrices
 #################
 
 const OuterProductMap{T} = KroneckerMap{T, <:Tuple{VectorMap, AdjOrTransVectorMap}}
@@ -211,13 +227,19 @@ function _unsafe_mul!(y, L::KroneckerMap{<:Any,<:Tuple{VectorMap,VectorMap}}, x:
 end
 function _unsafe_mul!(y, L::KroneckerMap, x::AbstractVector)
     require_one_based_indexing(y)
-    A = first(L.maps)
-    length(L.maps) == 1 && return _unsafe_mul!(y, A, x)
-    _, B = _splitkron(L)
-    X = reshape(x, (size(B, 2), size(A, 2)))
-    Y = reshape(y, (size(B, 1), size(A, 1)))
-    _kronmul!(Y, B, X, A)
+    length(L.maps) == 1 && return _unsafe_mul!(y, first(L.maps), x)
+    _kronmul!(y, _splitkron(L)..., x, 1)
     return y
+end
+function _unsafe_mul!(Y, L::KroneckerMap, X::AbstractMatrix)
+    require_one_based_indexing(Y)
+    length(L.maps) == 1 && return _unsafe_mul!(Y, first(L.maps), X)
+    if vec(Y) isa StridedVector && vec(X) isa StridedVector
+        _kronmul!(Y, _splitkron(L)..., X, size(X, 2))
+    else # reshaping prevents the use of BLAS, except for single columns
+        _generic_map_mul!(Y, L, X)
+    end
+    return Y
 end
 
 # split a Kronecker product of at least two maps into the first map and the remaining product
@@ -242,11 +264,12 @@ end
 
 # The mixed-product rule is typically slower than applying one Kronecker product after the
 # other, unless this requires intermediate vectors much longer than the input and the output.
-# The factor of 30 is roughly the break-even point in benchmarks with dense matrices.
+# In benchmarks with dense matrices, the break-even point was at a factor of 25 to 64 for
+# large matrices, and higher for small ones, where the absolute difference is small.
 function _usemixedproduct(L::CompositeMap{T}) where {T}
     T <: RealOrComplex || return false # requires commutativity
     maps = L.maps
-    maximum(K -> size(K, 1), maps) > 30 * maximum(size(L)) || return false
+    maximum(K -> size(K, 1), maps) > 50 * maximum(size(L)) || return false
     n = length(first(maps).maps)
     return all(K -> length(K.maps) == n, maps) &&
         all(((B, A),) -> all(_iscompatible, zip(A.maps, B.maps)), zip(_front(maps), _tail(maps)))

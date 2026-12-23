@@ -188,10 +188,10 @@ end
 end
 
 @testset "mixed-product rule" begin
-    A, B = rand(ComplexF64, 2, 20), rand(20, 2)
+    A, B = rand(ComplexF64, 2, 30), rand(30, 2)
     LA, LB = LinearMap(A), LinearMap(B)
-    F = LinearMap{Float64}(x -> B * x, x -> B' * x, 20, 2)
-    short, long = kron(LA, LA), kron(LB, F) # intermediate vector of length 400
+    F = LinearMap{Float64}(x -> B * x, x -> B' * x, 30, 2)
+    short, long = kron(LA, LA), kron(LB, F) # intermediate vector of length 900
     vec(P) = LinearMaps.CompositeMap{ComplexF64}([P.maps...])
     M = kron(A * B, A * B)
     for (P, mixed, R) in ((short * long, true, M), (short * long * short * long, true, M * M),
@@ -199,7 +199,7 @@ end
                           (kron(LA, LA, LA) * kron(LB, long), true, kron(A * B, A * B, A * B)),
                           (kron(LA, LA) * LinearMaps.KroneckerMap{Float64}((LB * LinearMap(I, 2), LB)), true, M),
                           # incompatible factors
-                          (kron(LA, LA) * kron(LinearMap(rand(1, 1)), LinearMap(rand(400, 4))), false, nothing),
+                          (kron(LA, LA) * kron(LinearMap(rand(1, 1)), LinearMap(rand(900, 4))), false, nothing),
                           (kron(LA, LA, LA) * kron(long, LB), true, kron(A * B, A * B, A * B)),
                           (kron(LA, LA, LA) * kron(LinearMap(kron(B, B)), LB), false, kron(A * B, A * B, A * B))),
             L in (P, vec(P))
@@ -230,5 +230,31 @@ end
         @test L' * y ≈ N' * y
         # products of non-commuting numbers don't satisfy transpose(A * B) = transpose(B) * transpose(A)
         L isa LinearMaps.CompositeMap || @test transpose(L) * y ≈ transpose(N) * y
+    end
+end
+
+@testset "products of many factors, applied to vectors and matrices" begin
+    q(m, n) = [quat(rand(4)...) for _ in 1:m, _ in 1:n]
+    A, B, C, D = rand(2, 3), rand(ComplexF64, 4, 2), rand(3, 3), rand(1, 3)
+    F = LinearMap{Float64}((y, x) -> mul!(y, C, x), (y, x) -> mul!(y, C', x), 3; ismutating=true)
+    J, I3 = LinearMap(2I, 3), Matrix(2.0I, 3, 3)
+    LA, LB, LC, LD = map(LinearMap, (A, B, C, D))
+    for (maps, M) in (((LA, LB, LC, LD), kron(A, B, C, D)), ((LD, LC, LB, LA), kron(D, C, B, A)),
+                      ((LA, F, LB), kron(A, C, B)), ((J, LA, J), kron(I3, A, I3)), ((LB, J, J), kron(B, I3, I3)),
+                      ((J, J, F), kron(I3, I3, C)), (map(LinearMap, (q(2, 3), q(3, 2), q(2, 1))), nothing))
+        T = mapreduce(eltype, promote_type, maps)
+        for K in (LinearMaps.KroneckerMap{T}(maps), LinearMaps.KroneckerMap{T}(LinearMap[maps...]))
+            N = isnothing(M) ? Matrix(K) : M
+            for L in (K, K'), k in (0, 1, 4)
+                R = L === K ? N : N'
+                X = T <: Union{Real,Complex} ? rand(T, size(L, 2), k) : q(size(L, 2), k)
+                Y = zeros(T, size(L, 1), k)
+                @test mul!(Y, L, X) ≈ R * X
+                Z = zeros(T, size(L, 1) + 1, k + 2)
+                @test mul!(view(Z, 1:size(L, 1), 2:k+1), L, view(X, :, 1:k)) ≈ R * X
+                k == 1 && @test L * vec(X) ≈ R * vec(X)
+                T <: Union{Real,Complex} && @test mul!(copy(Y), L, X, 2, 3) ≈ 2R * X + 3Y
+            end
+        end
     end
 end
