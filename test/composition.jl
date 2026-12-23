@@ -245,3 +245,35 @@ end
         @test P.maps[1] === G && P.maps[2] === F
     end
 end
+
+@testset "properties of products" begin
+    B = rand(ComplexF64, 3, 3)
+    LB = LinearMap(B)
+    S = LinearMap(B + transpose(B); issymmetric=true, ishermitian=false)
+    H = LinearMap(B + B'; ishermitian=true)
+    D = LinearMap(B * B' + I; ishermitian=true, isposdef=true)
+    for f in (identity, P -> prod(LinearMap[reverse(P.maps)...])) # tuple and vector
+        @test issymmetric(f(transpose(LB) * S * LB))
+        @test issymmetric(f(transpose(LB) * LB))
+        @test !issymmetric(f(LB' * S * LB))
+        @test ishermitian(f(LB' * H * LB))
+        @test ishermitian(f(LB' * LB))
+        @test !ishermitian(f(transpose(LB) * H * LB))
+        @test !ishermitian(f(LB' * LB * LB))
+        @test isposdef(f(D * D * D))
+        @test isposdef(f(D * D))
+        @test !isposdef(f(D * H * D))
+    end
+end
+
+@testset "5-arg multiplication of products with matrices" begin
+    A, B, C = rand(3, 4), rand(ComplexF64, 4, 2), rand(2, 5)
+    F = LinearMap{Float64}(x -> A * x, x -> A' * x, 3, 4)
+    X = rand(5, 2)
+    Y = rand(ComplexF64, 3, 2)
+    for maps in ((A, B, C), (F, B, C)), P in (prod(map(LinearMap, maps)), prod(LinearMap[map(LinearMap, maps)...]))
+        for α in (0, 1, 2), β in (0, 1, 3)
+            @test mul!(copy(Y), P, X, α, β) ≈ A * B * C * X * α + Y * β
+        end
+    end
+end
