@@ -17,10 +17,10 @@ LinearCombination{T}(maps::As) where {T, As} = LinearCombination{T, As}(maps)
 
 # this method avoids the afoldl-mechanism even for LinearMapTuple
 Base.mapreduce(::typeof(identity), ::typeof(Base.add_sum), maps::NonEmptyLinearMapTupleOrVector) =
-    LinearCombination{promote_type(map(eltype, maps)...)}(maps isa Tuple ? maps : copy(maps))
+    LinearCombination{promote_type(map(eltype, maps)...)}(maps)
 # this method is required for type stability in the mixed-map-equal-eltype case
 Base.mapreduce(::typeof(identity), ::typeof(Base.add_sum), maps::AbstractVector{<:LinearMap{T}}) where {T} =
-    LinearCombination{T}(copy(maps))
+    LinearCombination{T}(maps)
 
 MulStyle(A::LinearCombination) = _mulstyle(A.maps)
 
@@ -78,29 +78,73 @@ LinearAlgebra.adjoint(A::LinearCombination) =
     LinearCombination{eltype(A)}(map(adjoint, A.maps))
 
 # multiplication with vectors & matrices
-for In in (AbstractVector, AbstractMatrix)
-    @eval begin
-        function _unsafe_mul!(y, A::LinearCombination, x::$In)
-            _unsafe_mul!(y, first(A.maps), x)
-            return _addmul!(y, _tail(A.maps), x, true)
+function Base.:(*)(A::LinearCombination, x::AbstractVector)
+    N = length(A.maps)
+    if N == 1
+        return first(A.maps) * x
+    else
+        midmaps = _tail(_front(A.maps))
+        if !isempty(midmaps) && MulStyle(midmaps...) === TwoArg()
+            mapreduce(L -> L * x, Base.add_sum, A.maps)
+        else
+            invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
         end
-        function _unsafe_mul!(y, A::LinearCombination, x::$In, α, β)
-            iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
-            if iszero(β)
-                _unsafe_mul!(y, first(A.maps), x, α, β)
-                return _addmul!(y, _tail(A.maps), x, α)
-            else
-                isone(β) || rmul!(y, β)
-                return _addmul!(y, A.maps, x, α)
+    end
+end
+function Base.:(*)(A::LinearCombination{T,<:Union{Tuple{Vararg{LinearMap{T}}},AbstractVector{<:LinearMap{T}}}},
+                    x::AbstractVector) where {T}
+    N = length(A.maps)
+    if N == 1
+        return first(A.maps) * x
+    else
+        midmaps = _tail(_front(A.maps))
+        if (!isempty(midmaps) && MulStyle(midmaps...) === TwoArg()) || MulStyle(A) === TwoArg()
+            mapreduce(L -> L * x, (x, y) -> x .+= y, A.maps)
+        else
+            invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
+        end
+    end
+end
+
+for In in (AbstractVector, AbstractMatrix)
+    @eval function _unsafe_mul!(y, A::LinearCombination, x::$In)
+        _unsafe_mul!(y, first(A.maps), x)
+        length(A.maps) > 1 && _mul!(_mulstyle(_tail(A.maps)), y, A, x, true)
+        return y
+    end
+    @eval function _unsafe_mul!(y, A::LinearCombination, x::$In, α, β)
+        N = length(A.maps)
+        if iszero(α) # trivial cases
+            iszero(β) && return fill!(y, zero(eltype(y)))
+            isone(β) && return y
+            return rmul!(y, β)
+        else
+            A1 = first(A.maps)
+            if MulStyle(A1) !== ThreeArg() || iszero(β)
+                # this is allocation-free for MulStyle(A1) === FiveArg(), but allocates
+                # A1 * x for MulStyle(A1) === TwoArg()
+                # but I'm afraid to reuse it since it may have too small of an eltype
+                _unsafe_mul!(y, A1, x, α, β)
+                # let _mul! decide whether an intermediate vector needs to be allocated
+                N > 1 && _mul!(MulStyle(A), y, A, x, α)
+            else # MulStyle(A1) === ThreeArg() && !iszero(β)
+                # since we need an intermediate vector, allocate here and potentially reuse
+                !isone(β) && rmul!(y, β)
+                z = similar(y)
+                muladd!(ThreeArg(), y, A1, x, α, z)
+                N > 1 && __mul!(y, _tail(A.maps), x, α, z)
             end
+            return y
         end
     end
 end
 
 function _unsafe_mul!(M, L::LinearCombination, s::Number)
     _unsafe_mul!(M, first(L.maps), s)
-    return _addmul!(M, _tail(L.maps), s, true)
+    length(L.maps) > 1 && _mul!(MulStyle(L), M, L, s, true)
+    return M
 end
+
 function _unsafe_mul!(M, L::LinearCombination, s::Number, α, β)
     LinearAlgebra._rmul_or_fill!(M, β)
     for map in L.maps
@@ -109,10 +153,9 @@ function _unsafe_mul!(M, L::LinearCombination, s::Number, α, β)
     return M
 end
 
-# add the action of the sum of `maps` to `y`, sharing one intermediate array if needed
-_addmul!(y, ::Tuple{}, x, α) = y
-_addmul!(y, maps::LinearMapTupleOrVector, x, α) =
-    __mul!(y, maps, x, α, _mulstyle(maps) === ThreeArg() ? similar(y) : nothing)
+_mul!(::FiveArg, y, A::LinearCombination, x, α) = __mul!(y, _tail(A.maps), x, α, nothing)
+_mul!(::ThreeArg, y, A::LinearCombination, x, α) = __mul!(y, _tail(A.maps), x, α, similar(y))
+_mul!(::TwoArg, y, A::LinearCombination, x, α) = __mul!(y, _tail(A.maps), x, α, nothing)
 
 # For tuple-like storage of the maps (default), we recurse on the tail of the tuple.
 __mul!(y, As::LinearMapTuple, x, α, z) =

@@ -158,3 +158,15 @@ end
     A = LinearMap(rand(ComplexF32, 2, 2))
     @test @inferred(eltype(A)) === eltype(typeof(A)) === eltype(LinearMap{ComplexF32}) === ComplexF32
 end
+
+@testset "comparison of maps with different numbers of components" begin
+    A = LinearMap(rand(3, 3))
+    for (two, three) in ((A + A, A + A + A), (A * A, A * A * A), (kron(A, A), kron(A, A, A)),
+                         ([A A], [A A A]), (cat(A, A; dims=(1, 2)), cat(A, A, A; dims=(1, 2))))
+        @test two == two
+        @test two != three
+        @test three != two
+    end
+    @test [A A; A A] != [A A A A]
+    @test sum([A, A]) == A + A # storage type doesn't matter
+end

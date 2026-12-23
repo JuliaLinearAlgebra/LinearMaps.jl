@@ -107,6 +107,9 @@ _combine(As::LinearMapVector, Bs::LinearMapTuple) = Base.vect(As..., Bs...)
 _combine(As::LinearMapTuple, Bs::LinearMapVector) = Base.vect(As..., Bs...)
 _combine(As::LinearMapVector, Bs::LinearMapVector) = Base.vect(As..., Bs...)
 
+_reverse!(As::LinearMapTuple) = reverse(As)
+_reverse!(As::LinearMapVector) = reverse!(As)
+
 # The (internal) multiplication logic is as follows:
 #  - `*(A, x)` calls `mul!(y, A, x)` for appropriately-sized y
 #  - `mul!` checks consistency of the sizes, and calls `_unsafe_mul!`,
@@ -270,6 +273,19 @@ _unsafe_mul!(y, A::LinearMap, x::AbstractVector) =
 _unsafe_mul!(y, A::AbstractVecOrMat, x, α, β) = mul!(y, A, x, α, β)
 _unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat) = mul!(X, Y, A)
 _unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat, α, β) = mul!(X, Y, A, α, β)
+# AbstractQs only provide 3-arg multiplication with vectors and matrices
+function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    if iszero(β)
+        mul!(y, Q, x)
+        return isone(α) ? y : rmul!(y, α)
+    end
+    z = Q * x
+    y .= y .* β .+ z .* α
+    return y
+end
+_unsafe_mul!(Y, Q::AbstractQ, s::Number) = _generic_map_mul!(Y, Q, s)
+_unsafe_mul!(Y, Q::AbstractQ, s::Number, α, β) = _generic_map_mul!(Y, WrappedMap(Q), s, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector, α, β) = _generic_map_mul!(y, A, x, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractMatrix) = _generic_map_mul!(y, A, x)
 _unsafe_mul!(y, A::LinearMap, x::AbstractMatrix, α, β) = _generic_map_mul!(y, A, x, α, β)
