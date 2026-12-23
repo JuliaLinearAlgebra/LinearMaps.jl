@@ -129,6 +129,7 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
     end
     Y = rand(10, 10)
     @test mul!(copy(Y), Qmap, 2) ≈ 2MQ
+    @test mul!(copy(Y), Qmap', 2) ≈ 2MQ'
     @test mul!(copy(Y), Qmap, 2, 3, 4) ≈ 6MQ + 4Y
     @test Matrix(2Qmap) ≈ 2MQ
     @test (2Qmap) * ones(10) ≈ 2MQ * ones(10)
