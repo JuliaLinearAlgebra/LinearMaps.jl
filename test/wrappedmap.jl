@@ -122,4 +122,14 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
     @test !issymmetric(Qmap)
     @test !ishermitian(Qmap)
     @test !isposdef(Qmap)
+    MQ = Q * Matrix(I, 10, 10)
+    for (L, M) in ((Qmap, MQ), (Qmap', MQ')), x in (rand(10), rand(10, 2)), α in (0, 1, 2), β in (0, 1, 3)
+        y = rand(size(x)...)
+        @test mul!(copy(y), L, x, α, β) ≈ M * x * α + y * β
+    end
+    Y = rand(10, 10)
+    @test mul!(copy(Y), Qmap, 2) ≈ 2MQ
+    @test mul!(copy(Y), Qmap, 2, 3, 4) ≈ 6MQ + 4Y
+    @test Matrix(2Qmap) ≈ 2MQ
+    @test (2Qmap) * ones(10) ≈ 2MQ * ones(10)
 end
