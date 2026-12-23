@@ -152,6 +152,22 @@ using LinearMaps: FiveArg, LinearMapTuple, LinearMapVector, FunctionMap
     @test Array(A - M) == 0 * A
 end
 
+@testset "sums of out-of-place maps" begin
+    Id = LinearMap{Float64}(identity, 3)
+    H = LinearMap{Float64}(x -> x ./ 2, 3)
+    workspace = zeros(3)
+    W1 = LinearMap{Float64}(x -> (workspace .= x; workspace), 3)
+    W2 = LinearMap{Float64}(x -> (workspace .= 10 .* x; workspace), 3)
+    x = [1.0, 2.0, 3.0]
+    for (maps, c) in (((Id, Id), 2), ((Id, H, H), 2), ((H, Id), 1.5), ((W1, W2), 11), ((W1, W2, W1), 12)),
+            LC in (sum(maps), sum(LinearMap{Float64}[maps...]))
+        @test LC * x == c * [1, 2, 3]
+        @test x == [1, 2, 3] # input is left untouched
+        @test LC * [1, 2, 3] == c * [1, 2, 3] # integer input
+        @test mul!(ones(3), LC, x, 2, 3) == 2c * [1, 2, 3] .+ 3
+    end
+end
+
 @testset "linear combinations of zero or one map" begin
     for maps in ((), LinearMap[], LinearMap{Float64}[])
         @test_throws AssertionError LinearMaps.LinearCombination{Float64}(maps)
