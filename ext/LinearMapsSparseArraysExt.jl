@@ -102,10 +102,8 @@ function sparse(A::BlockDiagonalMap)
 end
 Base.convert(::Type{AbstractMatrix}, A::BlockDiagonalMap) = sparse(A)
 function sparse(A::KroneckerMap)
-    return kron(
-        convert(SparseMatrixCSC, first(A.maps)),
-        convert.(AbstractMatrix, _tail(A.maps))...
-    )
+    return foldl(kron, map(L -> convert(AbstractMatrix, L), _tail(A.maps));
+                    init=convert(SparseMatrixCSC, first(A.maps)))
 end
 function sparse(L::KroneckerSumMap)
     A, B = L.maps

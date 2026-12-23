@@ -26,7 +26,8 @@ For convenience, one can also use `A ⊗ B` or `⊗(A, B, Cs...)` (typed as `\\o
 
 If `A`, `B`, `C` and `D` are linear maps of such size that one can form the matrix
 products `A*C` and `B*D`, then the mixed-product property `(A⊗B)*(C⊗D) = (A*C)⊗(B*D)`
-holds. Upon vector multiplication, this rule is checked for applicability.
+holds. Upon vector multiplication, this rule is applied if it avoids intermediate vectors that
+are much longer than both the input and the output.
 
 # Examples
 ```jldoctest; setup=(using LinearAlgebra, SparseArrays, LinearMaps)
@@ -65,11 +66,11 @@ Base.kron(A::KroneckerMap, B::ScaledMap) = kron(A, B.lmap) * B.λ
 # generic definitions
 Base.kron(A::LinearMap, B::LinearMap, C::LinearMap, Ds::LinearMap...) =
     kron(kron(A, B), C, Ds...)
-Base.kron(A::AbstractVecOrMat, B::LinearMap) = kron(LinearMap(A), B)
-Base.kron(A::LinearMap, B::AbstractVecOrMat) = kron(A, LinearMap(B))
+Base.kron(A::AbstractVecOrMatOrQ, B::LinearMap) = kron(LinearMap(A), B)
+Base.kron(A::LinearMap, B::AbstractVecOrMatOrQ) = kron(A, LinearMap(B))
 # promote AbstractMatrix arguments to LinearMaps, then take LinearMap-Kronecker product
 for k in 3:8 # is 8 sufficient?
-    Is = ntuple(n->:($(Symbol(:A, n))::AbstractVecOrMat), Val(k-1))
+    Is = ntuple(n->:($(Symbol(:A, n))::AbstractVecOrMatOrQ), Val(k-1))
     # yields (:A1, :A2, :A3, ..., :A(k-1))
     L = :($(Symbol(:A, k))::LinearMap)
     # yields :Ak::LinearMap
@@ -108,7 +109,6 @@ compared to [`kron`](@ref), but benchmarking intended use cases is highly recomm
 """
 function squarekron(A::MapOrMatrix, B::MapOrMatrix, C::MapOrMatrix, Ds::MapOrMatrix...)
     maps = (A, B, C, Ds...)
-    T = promote_type(map(eltype, maps)...)
     all(_issquare, maps) || throw(ArgumentError("operators need to be square in squarekron"))
     ns = map(a -> size(a, 1), maps)
     firstmap = first(maps) ⊗ UniformScalingMap(true, prod(ns[2:end]))
@@ -121,7 +121,7 @@ end
 
 struct KronPower{p}
     function KronPower(p::Integer)
-        p > 1 || throw(ArgumentError("the Kronecker power is only defined for exponents larger than 1, got $k"))
+        p > 1 || throw(ArgumentError("the Kronecker power is only defined for exponents larger than 1, got $p"))
         return new{p}()
     end
 end
@@ -143,8 +143,19 @@ Base.size(A::KroneckerMap) = map(*, size.(A.maps)...)
 
 LinearAlgebra.issymmetric(A::KroneckerMap) = all(issymmetric, A.maps)
 LinearAlgebra.ishermitian(A::KroneckerMap) = all(ishermitian, A.maps)
+LinearAlgebra.isposdef(A::KroneckerMap) = all(isposdef, A.maps)
 
-LinearAlgebra.adjoint(A::KroneckerMap) = KroneckerMap{eltype(A)}(map(adjoint, A.maps))
+LinearAlgebra.adjoint(A::KroneckerMap{<:RealOrComplex}) =
+    KroneckerMap{eltype(A)}(map(adjoint, A.maps))
+# for potentially non-commutative number types, (a * b)' = b' * a', hence
+# (A ⊗ B)' = (I ⊗ B') * (A' ⊗ I)
+function LinearAlgebra.adjoint(K::KroneckerMap{T}) where {T}
+    length(K.maps) == 1 && return KroneckerMap{T}(map(adjoint, K.maps))
+    A, B = _splitkron(K)
+    IA = UniformScalingMap(true, size(A, 2))
+    IB = UniformScalingMap(true, size(B, 1))
+    return KroneckerMap{T}((IA, adjoint(B))) * KroneckerMap{T}((adjoint(A), IB))
+end
 LinearAlgebra.transpose(A::KroneckerMap) = KroneckerMap{eltype(A)}(map(transpose, A.maps))
 
 Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
@@ -154,10 +165,22 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
 # multiplication helper functions
 #################
 
-@inline function _kronmul!(Y, B, X, A)
+# Y = B * X * transpose(A)
+function _kronmul!(Y, B, X, A)
+    if !(eltype(A) <: RealOrComplex && eltype(B) <: RealOrComplex && eltype(X) <: RealOrComplex)
+        # numbers may not commute: apply B first, and multiply by A from the left
+        temp = similar(Y, (size(B, 1), size(A, 2)))
+        _unsafe_mul!(temp, B, X)
+        _unsafe_mul!(transpose(Y), A, transpose(temp))
+    elseif A isa UniformScalingMap
+        _unsafe_mul!(Y, B, X)
+        isone(A.λ) || rmul!(Y, A.λ)
+    elseif B isa UniformScalingMap
+        _unsafe_mul!(Y, X, transpose(A))
+        isone(B.λ) || lmul!(B.λ, Y)
     # minimize intermediate memory allocation
-    if size(B, 2) * size(A, 1) <= size(B, 1) * size(A, 2)
-        temp = similar(Y, (size(B, 2), size(A, 1) ))
+    elseif size(B, 2) * size(A, 1) <= size(B, 1) * size(A, 2)
+        temp = similar(Y, (size(B, 2), size(A, 1)))
         _unsafe_mul!(temp, X, transpose(A))
         _unsafe_mul!(Y, B, temp)
     else
@@ -165,35 +188,6 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
         _unsafe_mul!(temp, B, X)
         _unsafe_mul!(Y, temp, transpose(A))
     end
-    return Y
-end
-@inline function _kronmul!(Y, B::UniformScalingMap, X, A)
-    _unsafe_mul!(Y, X, transpose(A))
-    !isone(B.λ) && lmul!(B.λ, Y)
-    return Y
-end
-@inline function _kronmul!(Y, B, X, A::UniformScalingMap)
-    _unsafe_mul!(Y, B, X)
-    !isone(A.λ) && rmul!(Y, A.λ)
-    return Y
-end
-# disambiguation (cannot occur)
-@inline function _kronmul!(Y, B::UniformScalingMap, X, A::UniformScalingMap)
-    mul!(parent(Y), A.λ * B.λ, parent(X))
-    return Y
-end
-@inline function _kronmul!(Y, B, X, A::VecOrMatMap)
-    At = transpose(A.lmap)
-    if size(B, 2) * size(A, 1) <= size(B, 1) * size(A, 2)
-        _unsafe_mul!(Y, B, X * At)
-    else
-        _unsafe_mul!(Y, Matrix(B * X), At)
-    end
-    return Y
-end
-@inline function _kronmul!(Y, B::UniformScalingMap, X, A::VecOrMatMap)
-    _unsafe_mul!(Y, X, transpose(A.lmap))
-    !isone(B.λ) && lmul!(B.λ, Y)
     return Y
 end
 
@@ -204,7 +198,6 @@ const AdjOrTransVectorMap{T} = WrappedMap{T,<:LinearAlgebra.AdjOrTransAbsVec}
 # multiplication with vectors
 #################
 
-const KroneckerMap2{T} = KroneckerMap{T, <:Tuple{LinearMap, LinearMap}}
 const OuterProductMap{T} = KroneckerMap{T, <:Tuple{VectorMap, AdjOrTransVectorMap}}
 function _unsafe_mul!(y, L::OuterProductMap, x::AbstractVector)
     a, bt = L.maps
@@ -216,68 +209,47 @@ function _unsafe_mul!(y, L::KroneckerMap{<:Any,<:Tuple{VectorMap,VectorMap}}, x:
     rmul!(y, first(x))
     return y
 end
-function _unsafe_mul!(y, L::KroneckerMap2, x::AbstractVector)
+function _unsafe_mul!(y, L::KroneckerMap, x::AbstractVector)
     require_one_based_indexing(y)
-    A, B = L.maps
-    ma, na = size(A)
-    mb, nb = size(B)
-    X = reshape(x, (nb, na))
-    Y = reshape(y, (mb, ma))
+    A = first(L.maps)
+    length(L.maps) == 1 && return _unsafe_mul!(y, A, x)
+    _, B = _splitkron(L)
+    X = reshape(x, (size(B, 2), size(A, 2)))
+    Y = reshape(y, (size(B, 1), size(A, 1)))
     _kronmul!(Y, B, X, A)
     return y
 end
-function _unsafe_mul!(y, L::KroneckerMap, x::AbstractVector)
-    require_one_based_indexing(y)
-    maps = L.maps
-    if length(maps) == 2 # reachable only for L.maps::Vector
-        A, B = maps
-        ma, na = size(A)
-        mb, nb = size(B)
-        X = reshape(x, (nb, na))
-        Y = reshape(y, (mb, ma))
-        _kronmul!(Y, B, X, A)
-    else
-        A = first(maps)
-        B = KroneckerMap{eltype(L)}(_tail(maps))
-        ma, na = size(A)
-        mb, nb = size(B)
-        X = reshape(x, (nb, na))
-        Y = reshape(y, (mb, ma))
-        _kronmul!(Y, B, X, A)
-    end
-    return y
+
+# split a Kronecker product of at least two maps into the first map and the remaining product
+_splitkron(K::KroneckerMap{<:Any,<:Tuple{LinearMap,LinearMap}}) = K.maps
+function _splitkron(K::KroneckerMap{T}) where {T}
+    rest = _tail(K.maps)
+    return first(K.maps), length(rest) == 1 ? first(rest) : KroneckerMap{T}(rest)
 end
-# mixed-product rule, prefer the right if possible
-# (A₁ ⊗ A₂ ⊗ ... ⊗ Aᵣ) * (B₁ ⊗ B₂ ⊗ ... ⊗ Bᵣ) = (A₁B₁) ⊗ (A₂B₂) ⊗ ... ⊗ (AᵣBᵣ)
+
+# mixed-product rule
+# (A₁⊗B₁⊗...) * (A₂⊗B₂⊗...) * ... * (Aᵣ⊗Bᵣ⊗...) = (A₁*A₂*...*Aᵣ) ⊗ (B₁*B₂*...*Bᵣ) ⊗ ...
 function _unsafe_mul!(y,
-                        L::CompositeMap{<:Any,<:Tuple{KroneckerMap,KroneckerMap}},
-                        x::AbstractVector)
-    require_one_based_indexing(y)
-    B, A = L.maps
-    if length(A.maps) == length(B.maps) && all(_iscompatible, zip(A.maps, B.maps))
-        _unsafe_mul!(y, KroneckerMap{eltype(L)}(map(*, A.maps, B.maps)), x)
-    else
-        _unsafe_mul!(y, LinearMap(A)*B, x)
-    end
-    return y
-end
-# mixed-product rule, prefer the right if possible
-# (A₁⊗B₁) * (A₂⊗B₂) * ... * (Aᵣ⊗Bᵣ) = (A₁*A₂*...*Aᵣ) ⊗ (B₁*B₂*...*Bᵣ)
-function _unsafe_mul!(y,
-                        L::CompositeMap{T, <:Union{Tuple{Vararg{KroneckerMap2}},AbstractVector{<:KroneckerMap2}}},
+                        L::CompositeMap{T,<:Union{Tuple{KroneckerMap,Vararg{KroneckerMap}},AbstractVector{<:KroneckerMap}}},
                         x::AbstractVector) where {T}
-    require_one_based_indexing(y)
-    As = map(AB -> AB.maps[1], L.maps)
-    Bs = map(AB -> AB.maps[2], L.maps)
-    As1, As2 = _front(As), _tail(As)
-    Bs1, Bs2 = _front(Bs), _tail(Bs)
-    apply = all(_iscompatible, zip(As1, As2)) && all(_iscompatible, zip(Bs1, Bs2))
-    if apply
-        _unsafe_mul!(y, kron(prod(_reverse!(As)), prod(_reverse!(Bs))), x)
+    if _usemixedproduct(L)
+        factors = map(K -> K.maps, reverse(L.maps))
+        return _unsafe_mul!(y, KroneckerMap{T}(map(*, factors...)), x)
     else
-        _unsafe_mul!(y, CompositeMap{T}(map(LinearMap, L.maps)), x)
+        return invoke(_unsafe_mul!, Tuple{Any,CompositeMap,AbstractVector}, y, L, x)
     end
-    return y
+end
+
+# The mixed-product rule is typically slower than applying one Kronecker product after the
+# other, unless this requires intermediate vectors much longer than the input and the output.
+# The factor of 30 is roughly the break-even point in benchmarks with dense matrices.
+function _usemixedproduct(L::CompositeMap{T}) where {T}
+    T <: RealOrComplex || return false # requires commutativity
+    maps = L.maps
+    maximum(K -> size(K, 1), maps) > 30 * maximum(size(L)) || return false
+    n = length(first(maps).maps)
+    return all(K -> length(K.maps) == n, maps) &&
+        all(((B, A),) -> all(_iscompatible, zip(A.maps, B.maps)), zip(_front(maps), _tail(maps)))
 end
 
 ###############
@@ -395,7 +367,7 @@ end
 
 struct KronSumPower{p}
     function KronSumPower(p::Integer)
-        p > 1 || throw(ArgumentError("the Kronecker sum power is only defined for exponents larger than 1, got $k"))
+        p > 1 || throw(ArgumentError("the Kronecker sum power is only defined for exponents larger than 1, got $p"))
         return new{p}()
     end
 end
@@ -425,11 +397,11 @@ Base.:(^)(A::MapOrMatrix, ::KronSumPower{2}) =
 Base.:(^)(A::MapOrMatrix, ::KronSumPower{p}) where {p} =
     sumkronsum(ntuple(_ -> convert(LinearMap, A), Val(p))...)
 
-Base.size(A::KroneckerSumMap, i) = prod(size.(A.maps, i))
-Base.size(A::KroneckerSumMap) = (size(A, 1), size(A, 2))
+Base.size(A::KroneckerSumMap) = map(*, size.(A.maps)...)
 
 LinearAlgebra.issymmetric(A::KroneckerSumMap) = all(issymmetric, A.maps)
 LinearAlgebra.ishermitian(A::KroneckerSumMap) = all(ishermitian, A.maps)
+LinearAlgebra.isposdef(A::KroneckerSumMap) = all(isposdef, A.maps)
 
 LinearAlgebra.adjoint(A::KroneckerSumMap) =
     KroneckerSumMap{eltype(A)}(map(adjoint, A.maps))
@@ -445,7 +417,12 @@ function _unsafe_mul!(y, L::KroneckerSumMap, x::AbstractVector)
     b = size(B, 1)
     X = reshape(x, (b, a))
     Y = reshape(y, (b, a))
-    _unsafe_mul!(Y, X, transpose(A))
+    # equals Y = X * transpose(A) for commuting numbers
+    if eltype(A) <: RealOrComplex && eltype(X) <: RealOrComplex
+        _unsafe_mul!(Y, X, transpose(A))
+    else
+        _unsafe_mul!(transpose(Y), A, transpose(X))
+    end
     _unsafe_mul!(Y, B, X, true, true)
     return y
 end

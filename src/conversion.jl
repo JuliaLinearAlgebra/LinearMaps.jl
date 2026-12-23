@@ -69,9 +69,9 @@ function Base.Matrix{T}(Aλ::CompositeMap{<:Any, <:Tuple{UniformScalingMap, VecO
 end
 
 # KroneckerMap & KroneckerSumMap
-Base.Matrix{T}(A::KroneckerMap) where {T} = kron(convert.(Matrix{T}, A.maps)...)
+Base.Matrix{T}(A::KroneckerMap) where {T} = foldl(kron, map(L -> convert(Matrix{T}, L), A.maps))
 Base.convert(::Type{AbstractMatrix}, A::KroneckerMap) =
-    kron(convert.(AbstractMatrix, A.maps)...)
+    foldl(kron, map(L -> convert(AbstractMatrix, L), A.maps))
 
 function Base.Matrix{T}(L::KroneckerSumMap) where {T}
     A, B = L.maps
