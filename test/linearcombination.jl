@@ -181,3 +181,13 @@ end
         end
     end
 end
+
+@testset "sum does not share the vector of maps" begin
+    A = LinearMap(rand(3, 3))
+    B = LinearMap{ComplexF64}(cumsum, 3)
+    for maps in ([A, A], LinearMap[A, B])
+        LC = sum(maps)
+        push!(maps, A)
+        @test length(LC.maps) == 2
+    end
+end
