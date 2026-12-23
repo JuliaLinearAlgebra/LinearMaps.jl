@@ -157,6 +157,8 @@ end
         end
         @test mul!(copy(Z), Z, transpose(L), 2, 0) ≈ 2Z * transpose(M)
         @test mul!(copy(Z), Z, L * LinearMap(M)) ≈ Z * M * M
+        @test LinearMaps._unsafe_mul!(copy(M), F.Q, F.Q, 2, 3) ≈ 2M * M + 3M
+        @test Matrix(L * L) ≈ M * M
         @test transpose(transpose(L)) == L
     end
 end
