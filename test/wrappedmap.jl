@@ -1,4 +1,5 @@
 using Test, LinearMaps, LinearAlgebra, SparseArrays
+using Quaternions: quat
 
 @testset "wrapped maps" begin
     A = rand(10, 20)
@@ -200,4 +201,7 @@ end
     @test !ishermitian(LinearMap(A + A'; issymmetric=true, ishermitian=false))
     @test isposdef(LinearMap(Diagonal([1, 2])))
     @test !isposdef(LinearMap(Diagonal([1, -2])))
+    q = quat(1.0, 2.0, 3.0, 4.0)
+    @test !isposdef(LinearMap(Diagonal([q])))
+    @test !isposdef(LinearMap([q]))
 end

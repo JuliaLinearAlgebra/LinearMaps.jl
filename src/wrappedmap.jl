@@ -21,6 +21,10 @@ for (_prop, prop) in ((:_issymmetric, :issymmetric), (:_ishermitian, :ishermitia
         LinearAlgebra.$prop(A::WrappedMap) = A.$_prop
     end
 end
+# isposdef is not defined for other numbers, such as quaternions
+_isposdef(A::Diagonal{T}) where {T<:Number} = T <: RealOrComplex && isposdef(A)
+_isposdef(A::AbstractVector{T}) where {T<:Number} =
+    T <: RealOrComplex && length(A) == 1 && isposdef(first(A))
 _issymmetric(A::LinearAlgebra.RealHermSymComplexSym) = issymmetric(A)
 _ishermitian(A::LinearAlgebra.RealHermSymComplexHerm) = ishermitian(A)
 _issymmetric(A::Union{Bidiagonal,SymTridiagonal,Tridiagonal}) = issymmetric(A)
