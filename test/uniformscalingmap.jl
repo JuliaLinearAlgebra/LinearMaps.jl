@@ -1,4 +1,5 @@
 using Test, LinearMaps, LinearAlgebra
+using Quaternions: quat
 
 @testset "identity/scaling map" begin
     @test_throws ArgumentError LinearMaps.UniformScalingMap(true, -1)
@@ -52,4 +53,41 @@ using Test, LinearMaps, LinearAlgebra
     @test Matrix(X*Id) == X
     @test Matrix(Id + X) == I + X
     @test Matrix(X + Id) == X + I
+end
+
+@testset "products with scaling maps" begin
+    n = 4
+    A = rand(ComplexF64, n, n)
+    L, F = LinearMap(A), LinearMap{ComplexF64}(x -> A * x, x -> A' * x, n)
+    J = LinearMap(2I, n)
+    x = rand(ComplexF64, n)
+    for (M, MM) in ((L, A), (F, A), (3L, 3A), (L * F, A * A))
+        @test @inferred(J * M) isa LinearMaps.ScaledMap
+        @test @inferred(M * J) isa LinearMaps.ScaledMap
+        @test (J * M) * x ≈ (M * J) * x ≈ 2MM * x
+        @test (J * M)' * x ≈ (M * J)' * x ≈ 2MM' * x
+        @test_throws DimensionMismatch LinearMap(2I, n + 1) * M
+        @test_throws DimensionMismatch M * LinearMap(2I, n + 1)
+    end
+    @test @inferred(J * LinearMap(im * I, n)) === LinearMaps.UniformScalingMap(2im, n)
+    @test_throws DimensionMismatch J * LinearMap(I, n + 1)
+    R = LinearMap(rand(2, n))
+    @test Matrix(LinearMap(2I, 2) * R) ≈ Matrix(R * J) ≈ 2Matrix(R)
+    @test_throws DimensionMismatch J * R
+    y = similar(x)
+    for M in (J * L, L * J)
+        mul!(y, M, x)
+        @test (@allocated mul!(y, M, x)) == 0
+    end
+    for t in (adjoint, transpose)
+        @test t(x) * J ≈ 2t(x)
+        @test_throws DimensionMismatch t(rand(n + 1)) * J
+    end
+    # non-commutative case
+    q = quat(1.0, 2.0, 3.0, 4.0)
+    Q = LinearMap(q * I, n)
+    v = [quat(rand(4)...) for _ in 1:n]
+    B = rand(n, n)
+    @test (Q * LinearMap(B)) * v ≈ q * (B * v)
+    @test (LinearMap(B) * Q) * v ≈ B * (q * v)
 end
