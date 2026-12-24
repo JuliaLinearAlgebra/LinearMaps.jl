@@ -1,14 +1,5 @@
 # Version history
 
-## What's new in v3.12
-
-* The minimum required Julia version is now v1.10.
-* Multiplication of matrices with `LinearMap`s from the left, i.e., `mul!(X, Y, A)` with a
-  matrix `Y` and a `LinearMap` `A`, is now about as fast as multiplication from the right
-  for most map types.
-* Products of `UniformScalingMap`s with other `LinearMap`s are now `ScaledMap`s instead of
-  `CompositeMap`s for real and complex numbers.
-
 ## What's new in v3.11
 
 * The `tr` function from `LinearAlgebra.jl` is now overloaded both for generic `LinearMap`
