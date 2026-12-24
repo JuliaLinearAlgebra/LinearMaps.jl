@@ -114,10 +114,8 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test issymmetric(A) == issymmetric(iA) == true
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
-    if VERSION >= v"1.8.0-"
-        @test transpose(A) \ x ≈ transpose(iA) * x
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test transpose(A) \ x ≈ transpose(iA) * x
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ### Wrapping a factorization
     iA = InverseMap(cholesky(A))
     # @test ishermitian(A) == ishermitian(iA) == true
@@ -125,9 +123,7 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
     # @test transpose(A) \ x ≈ transpose(iA) * x
-    if VERSION >= v"1.7.0"
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ## Real non-symmetric
     A = Float64[3 2; -2 5]; x = rand(2)
     ### Wrapping a matrix and factorize in solver
@@ -154,10 +150,8 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test issymmetric(A) == issymmetric(iA) == false
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
-    if VERSION >= v"1.8.0-"
-        @test transpose(A) \ x ≈ transpose(iA) * x
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test transpose(A) \ x ≈ transpose(iA) * x
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ### Wrapping a factorization
     iA = InverseMap(cholesky(A))
     # @test ishermitian(A) == ishermitian(iA) == true
@@ -165,9 +159,7 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
     # @test transpose(A) \ x ≈ transpose(iA) * x
-    if VERSION >= v"1.7.0"
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ## Complex non-Hermitian
     A = ComplexF64[3 2im; 3im 5]; x = rand(ComplexF64, 2)
     ### Wrapping a matrix and factorize in solver
