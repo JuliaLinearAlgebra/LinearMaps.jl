@@ -36,6 +36,10 @@ for (T, t) in ((AdjointMap, adjoint), (TransposeMap, transpose))
     @eval Base.convert(::Type{AbstractMatrix}, A::$T) = $t(convert(AbstractMatrix, A.lmap))
 end
 
+# ScaledMap
+Base.convert(::Type{AbstractMatrix}, A::ScaledMap{<:Any,<:Any,<:VecOrMatMap}) =
+    A.λ * convert(AbstractMatrix, A.lmap)
+
 # CompositeMap
 function Base.Matrix{T}(AB::CompositeMap{<:Any, <:Tuple{VecOrMatMap, LinearMap}}) where {T}
     B, A = AB.maps

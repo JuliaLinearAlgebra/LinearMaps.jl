@@ -157,6 +157,19 @@ end
 Base.:(*)(A₁::ScaledMap, A₂::CompositeMap) = A₁.λ * (A₁.lmap * A₂)
 Base.:(*)(A₁::CompositeMap, A₂::ScaledMap) = (A₁ * A₂.lmap) * A₂.λ
 
+# composition with scaling maps (commutative case), avoids intermediate vectors
+const CommutativeScalingMap = UniformScalingMap{<:RealOrComplex}
+Base.:(*)(J::CommutativeScalingMap, A::LinearMap{<:RealOrComplex}) = (check_dim_mul(J, A); J.λ * A)
+Base.:(*)(A::LinearMap{<:RealOrComplex}, J::CommutativeScalingMap) = (check_dim_mul(A, J); A * J.λ)
+# needed for disambiguation
+for Typ in (ScaledMap, CompositeMap{<:RealOrComplex})
+    @eval begin
+        Base.:(*)(J::CommutativeScalingMap, A::$Typ) = (check_dim_mul(J, A); J.λ * A)
+        Base.:(*)(A::$Typ, J::CommutativeScalingMap) = (check_dim_mul(A, J); A * J.λ)
+    end
+end
+Base.:(*)(J::CommutativeScalingMap, K::CommutativeScalingMap) = (check_dim_mul(J, K); J.λ * K)
+
 # special transposition behavior
 LinearAlgebra.transpose(A::CompositeMap{T}) where {T} =
     CompositeMap{T}(map(transpose, reverse(A.maps)))
