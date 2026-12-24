@@ -15,6 +15,14 @@ using Quaternions: quat
     @test occursin("$m×$m LinearMaps.UniformScalingMap{Bool}", sprint((t, s) -> show(t, "text/plain", s), Id))
     @test_throws ErrorException LinearMaps.UniformScalingMap(1, m, 2m)
     @test_throws ErrorException LinearMaps.UniformScalingMap(1, (m, 2m))
+    for J in (LinearMap(2I, m), LinearMap(2I, m, m))
+        @test J === LinearMaps.UniformScalingMap(2, m)
+    end
+    for J in (LinearMap{Float64}(2I, m), LinearMap{Float64}(2I, m, m))
+        @test J === LinearMaps.UniformScalingMap(2.0, m)
+    end
+    @test_throws ErrorException LinearMap(I, m, 2m)
+    @test_throws ErrorException LinearMap{Float64}(I, m, 2m)
     @test size(Id) == (m, m)
     @test @inferred isreal(Id)
     @test @inferred issymmetric(Id)

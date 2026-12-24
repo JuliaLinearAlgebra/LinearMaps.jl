@@ -22,7 +22,7 @@ Base.mapreduce(::typeof(identity), ::typeof(Base.add_sum), maps::NonEmptyLinearM
 Base.mapreduce(::typeof(identity), ::typeof(Base.add_sum), maps::AbstractVector{<:LinearMap{T}}) where {T} =
     LinearCombination{T}(maps)
 
-MulStyle(A::LinearCombination) = MulStyle(A.maps...)
+MulStyle(A::LinearCombination) = _mulstyle(A.maps)
 
 # basic methods
 Base.size(A::LinearCombination) = size(A.maps[1])
@@ -69,7 +69,7 @@ Base.:(-)(A₁::LinearMap, A₂::LinearMap) = +(A₁, -A₂)
 
 # comparison of LinearCombination objects, sufficient but not necessary
 Base.:(==)(A::LinearCombination, B::LinearCombination) =
-    (eltype(A) == eltype(B) && all(A.maps .== B.maps))
+    (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 # special transposition behavior
 LinearAlgebra.transpose(A::LinearCombination) =
@@ -109,7 +109,7 @@ end
 for In in (AbstractVector, AbstractMatrix)
     @eval function _unsafe_mul!(y, A::LinearCombination, x::$In)
         _unsafe_mul!(y, first(A.maps), x)
-        length(A.maps) > 1 && _mul!(MulStyle(_tail(A.maps)...), y, A, x, true)
+        length(A.maps) > 1 && _mul!(_mulstyle(_tail(A.maps)), y, A, x, true)
         return y
     end
     @eval function _unsafe_mul!(y, A::LinearCombination, x::$In, α, β)
