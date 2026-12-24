@@ -58,7 +58,7 @@ function sparse(A::LinearMap{T}) where {T}
             append!(rowind, js)
             append!(nzval, Av[js])
         end
-        v[i] = zero(T)
+        fill!(v, zero(T)) # A may have altered v
     end
     colptr[N+1] = length(nzval) + 1
 
@@ -67,29 +67,15 @@ end
 Base.convert(::Type{SparseMatrixCSC}, A::LinearMap) = sparse(A)
 SparseMatrixCSC(A::LinearMap) = sparse(A)
 
-sparse(A::ScaledMap{<:Any, <:Any, <:VecOrMatMap}) =
-    A.λ * sparse(A.lmap.lmap)
+sparse(A::VecOrMatMap) = convert(SparseMatrixCSC, convert(AbstractMatrix, A))
 sparse(A::WrappedMap) = sparse(A.lmap)
-Base.convert(::Type{SparseMatrixCSC}, A::WrappedMap) = convert(SparseMatrixCSC, A.lmap)
-for (T, t) in ((:AdjointMap, adjoint), (:TransposeMap, transpose))
-    @eval sparse(A::$T) = $t(convert(SparseMatrixCSC, A.lmap))
-end
-function sparse(ΣA::LinearCombination{<:Any, <:Tuple{Vararg{VecOrMatMap}}})
-    mats = map(A->getfield(A, :lmap), ΣA.maps)
-    return sum(sparse, mats)
-end
-function sparse(AB::CompositeMap{<:Any, <:Tuple{VecOrMatMap, VecOrMatMap}})
-    B, A = AB.maps
-    return sparse(A.lmap)*sparse(B.lmap)
-end
-function sparse(λA::CompositeMap{<:Any, <:Tuple{VecOrMatMap, UniformScalingMap}})
-    A, J = λA.maps
-    return J.λ*sparse(A.lmap)
-end
-function sparse(Aλ::CompositeMap{<:Any, <:Tuple{UniformScalingMap, VecOrMatMap}})
-    J, A = Aλ.maps
-    return sparse(A.lmap)*J.λ
-end
+sparse(J::UniformScalingMap) = sparse(Diagonal(fill(J.λ, J.M)))
+sparse(A::ScaledMap) = A.λ * sparse(A.lmap)
+sparse(A::AdjointMap) = copy(adjoint(sparse(A.lmap)))
+sparse(A::TransposeMap) = copy(transpose(sparse(A.lmap)))
+sparse(A::LinearCombination) = mapreduce(sparse, +, A.maps)
+sparse(A::CompositeMap{<:Any, <:Tuple{Vararg{Union{VecOrMatMap,UniformScalingMap}}}}) =
+    mapfoldl(sparse, (B, A) -> A * B, A.maps)
 function sparse(A::BlockMap)
     return hvcat(
         A.rows,
@@ -101,17 +87,12 @@ function sparse(A::BlockDiagonalMap)
     return blockdiag(convert.(SparseMatrixCSC, A.maps)...)
 end
 Base.convert(::Type{AbstractMatrix}, A::BlockDiagonalMap) = sparse(A)
-function sparse(A::KroneckerMap)
-    return kron(
-        convert(SparseMatrixCSC, first(A.maps)),
-        convert.(AbstractMatrix, _tail(A.maps))...
-    )
-end
+sparse(A::KroneckerMap) = mapfoldl(sparse, kron, A.maps)
 function sparse(L::KroneckerSumMap)
     A, B = L.maps
     IA = sparse(Diagonal(ones(Bool, size(A, 1))))
     IB = sparse(Diagonal(ones(Bool, size(B, 1))))
-    return kron(convert(AbstractMatrix, A), IB) + kron(IA, convert(AbstractMatrix, B))
+    return kron(sparse(A), IB) + kron(IA, sparse(B))
 end
 
 end # module LinearMapsSparseArraysExt

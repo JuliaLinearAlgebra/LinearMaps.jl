@@ -327,7 +327,7 @@ function _generic_map_mul!(Y, A, s::Number)
     @inbounds for (i, Yi) in zip(ax2, eachcol(Y))
         xi[i] = s
         mul!(Yi, A, xi)
-        xi[i] = zero(T)
+        fill!(xi, zero(T)) # A may have altered xi
     end
     return Y
 end
@@ -338,7 +338,7 @@ function _generic_map_mul!(Y, A, s::Number, α, β)
     @inbounds for (i, Yi) in zip(ax2, eachcol(Y))
         xi[i] = s
         mul!(Yi, A, xi, α, β)
-        xi[i] = zero(T)
+        fill!(xi, zero(T)) # A may have altered xi
     end
     return Y
 end

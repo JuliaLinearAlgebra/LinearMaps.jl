@@ -76,3 +76,53 @@ using Quaternions: Quaternion
         @test typeof(C) == typeof(2M)
     end
 end
+
+@testset "conversion of maps that alter their input" begin
+    A, B = rand(3, 3), rand(3, 3)
+    F! = LinearMap{Float64}((y, x) -> (mul!(y, A, x); x .= 7; y), 3; ismutating=true)
+    F = LinearMap{Float64}(x -> (y = A * x; x .= 7; y), 3; ismutating=false)
+    for L in (F!, F)
+        @test Matrix(L) ≈ sparse(L) ≈ A
+        @test mul!(copy(B), L, 2, 3, 4) ≈ 6A + 4B
+        B0 = copy(B)
+        @test Matrix(L * LinearMap(B)) ≈ A * B
+        @test B == B0
+    end
+end
+
+@testset "conversion of maps of vectors" begin
+    for T in (Float64, ComplexF64, Quaternion{Float64})
+        r(n...) = T <: Quaternion ? [Quaternion(rand(4)...) for _ in CartesianIndices(n)] : rand(T, n...)
+        A, v, w = r(3, 3), r(3), r(1)
+        V, W = reshape(v, 3, 1), reshape(w, 1, 1)
+        LA, Lv, Lw = LinearMap(A), LinearMap(v), LinearMap(w)
+        for (L, M) in ((Lv, V), (Lv', V'), (LA * Lv, A * V), (Lv * Lw, V * W), ((Lv * Lw)', (V * W)'),
+                       (Lv' * Lv, V' * V), (Lv * v', V * V'), (Lv + Lv, 2V), (Lv * w[1], V * w[1]),
+                       ([LA v], [A V]), ([Lv; Lw], [V; W]), (kron(Lv, LA), kron(V, A)),
+                       (cat(LA, v; dims=(1, 2)), [A zeros(3, 1); zeros(3, 3) V]))
+            for f in (Matrix, sparse, L -> convert(AbstractMatrix, L), L -> convert(SparseMatrixCSC, L))
+                @test f(L) isa AbstractMatrix
+                @test f(L) ≈ M
+            end
+        end
+    end
+end
+
+@testset "conversion to sparse arrays" begin
+    A, B = sprand(ComplexF64, 5, 5, 0.3), sprand(5, 5, 0.3)
+    LA, LB = LinearMap(A), LinearMap(B)
+    F = LinearMap{Float64}(x -> B * x, x -> B' * x, 5)
+    for (L, M) in ((LA + LB, A + B), (LA + 3I, A + 3I), (LA + F, A + B), (LA * LB * LA, A * B * A),
+                   (2 * (LA + LB), 2 * (A + B)), (kron(LA, LB), kron(A, B)), (F, B),
+                   (kronsum(LA, LB), kron(A, I(5)) + kron(I(5), B)))
+        for (N, R) in ((L, M), (L', M'), (transpose(L), transpose(M)))
+            @test sparse(N) isa SparseMatrixCSC
+            @test convert(SparseMatrixCSC, N) isa SparseMatrixCSC
+            @test sparse(N) ≈ R
+        end
+    end
+    for Q in (qr(rand(5, 5)).Q, qr(rand(5, 3)).Q)
+        L = LinearMap(Q)
+        @test sparse(L) ≈ convert(AbstractMatrix, L) ≈ Matrix(L)
+    end
+end

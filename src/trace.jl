@@ -14,7 +14,7 @@ function _tr(A::LinearMap{T}) where {T}
     @inbounds for (i, j) in zip(ax1, ax2)
         xi[j] = o
         mul!(y, A, xi)
-        xi[j] = z
+        fill!(xi, z) # A may have altered xi
         s += y[i]
     end
     return s
@@ -29,24 +29,23 @@ function _tr(A::OOPFunctionMap{T}) where {T}
     @inbounds for (i, j) in zip(ax1, ax2)
         xi[j] = o
         s += (A * xi)[i]
-        xi[j] = z
+        fill!(xi, z)
     end
     return s
 end
 # specialisations
-_tr(A::AbstractVecOrMat) = tr(A)
+_tr(A::AbstractVecOrMat) = size(A, 1) == 1 ? first(A) : tr(A) # tr is not defined for vectors
 _tr(A::WrappedMap) = _tr(A.lmap)
+_tr(A::WrappedMap{<:Any,<:AbstractQ}) = tr(Matrix(A))
 _tr(A::TransposeMap) = _tr(A.lmap)
 _tr(A::AdjointMap) = conj(_tr(A.lmap))
 _tr(A::UniformScalingMap) = A.M * A.λ
 _tr(A::ScaledMap) = A.λ * _tr(A.lmap)
-function _tr(L::KroneckerMap)
-    if all(_issquare, L.maps)
-        return prod(_tr, L.maps)
-    else
-        return invoke(_tr, Tuple{LinearMap}, L)
-    end
-end
+_tr(A::LinearCombination) = sum(_tr, A.maps)
+_tr(A::BlockDiagonalMap) =
+    all(_issquare, A.maps) ? sum(_tr, A.maps) : invoke(_tr, Tuple{LinearMap}, A)
+_tr(A::KroneckerMap) =
+    all(_issquare, A.maps) ? prod(_tr, A.maps) : invoke(_tr, Tuple{LinearMap}, A)
 function _tr(L::OuterProductMap{<:RealOrComplex})
     a, bt = L.maps
     return bt.lmap*a.lmap
