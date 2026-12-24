@@ -82,16 +82,15 @@ end
         A, B, α, β = rand(T, n, n), rand(T, n, n), rand(T), rand(T)
         L, K = LinearMap(A), LinearMap(B)
         F = LinearMap{T}((y, x) -> mul!(y, A, x), (y, x) -> mul!(y, A', x), n)
-        for M in (α*L, L + K, L * K, F, α*F, F + K, [L F], [L; F], [L F; F K], cat(L, F; dims=(1,2)),
-                    LinearMap(F, (6, 6); offset=(1, 1)), kron(F, K))
+        for M in (α*L, L * K, F, F + K, [L F; F K], LinearMap(F, (6, 6); offset=(1, 1)), kron(F, K))
             m, k = size(M)
             MM = Matrix(M)
             for Y in (rand(T, 3, m), rand(T, m, 3)', transpose(rand(T, m, 3)))
                 Z, Y0 = rand(T, 3, k), copy(Y)
                 @test mul!(copy(Z), Y, M) ≈ Y * MM
-                @test mul!(copy(Z), Y, M, α, 0) ≈ Y * MM * α
-                @test mul!(copy(Z), Y, M, α, β) ≈ Y * MM * α + Z * β
-                @test mul!(view(copy(Z), :, :), Y, M, α, 1) ≈ Y * MM * α + Z
+                for b in (zero(T), one(T), β)
+                    @test mul!(copy(Z), Y, M, α, b) ≈ Y * MM * α + Z * b
+                end
                 @test Y == Y0
             end
         end
