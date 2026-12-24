@@ -271,8 +271,34 @@ _unsafe_mul!(y, A::MapOrVecOrMat, x) = mul!(y, A, x)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector) =
     MulStyle(A) === TwoArg() ? copyto!(y, A * x) : mul!(y, A, x)
 _unsafe_mul!(y, A::AbstractVecOrMat, x, α, β) = mul!(y, A, x, α, β)
-_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat) = mul!(X, Y, A)
-_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat, α, β) = mul!(X, Y, A, α, β)
+_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat) = _matmul!(X, Y, A)
+_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat, α, β) = _matmul!(X, Y, A, α, β)
+
+# X' = A * Y is computed as X = Y' * A', because multiplication is slow for wrapped X
+_matmul!(X, A, Y) = mul!(X, A, _unwrap_view(Y))
+_matmul!(X, A, Y, α, β) = mul!(X, A, _unwrap_view(Y), α, β)
+for (T, t) in ((:Adjoint, :adjoint), (:Transpose, :transpose))
+    @eval begin
+        function _matmul!(X::$T{<:RealOrComplex,<:AbstractMatrix}, A::AbstractMatrix{<:RealOrComplex},
+                            Y::AbstractMatrix{<:RealOrComplex})
+            mul!(parent(X), $t(_unwrap_view(Y)), $t(A))
+            return X
+        end
+        function _matmul!(X::$T{<:RealOrComplex,<:AbstractMatrix}, A::AbstractMatrix{<:RealOrComplex},
+                            Y::AbstractMatrix{<:RealOrComplex}, α::RealOrComplex, β::RealOrComplex)
+            mul!(parent(X), $t(_unwrap_view(Y)), $t(A), $t(α), $t(β))
+            return X
+        end
+        # turn views of adjoints/transposes into adjoints/transposes of views
+        _unwrap_view(X::SubArray{<:Any,2,<:$T{<:Any,<:AbstractMatrix}}) =
+            $t(view(parent(parent(X)), reverse(parentindices(X))...))
+    end
+end
+const AdjOrTransView = SubArray{<:Any,2,<:LinearAlgebra.AdjOrTransAbsMat}
+_matmul!(X::AdjOrTransView, A, Y) = (_matmul!(_unwrap_view(X), A, Y); X)
+_matmul!(X::AdjOrTransView, A, Y, α, β) = (_matmul!(_unwrap_view(X), A, Y, α, β); X)
+_unwrap_view(X) = X
+
 # AbstractQs only provide 3-arg multiplication with vectors and matrices
 function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
@@ -308,17 +334,34 @@ function _generic_map_mul!(y, A, x::AbstractVector, α, β)
     y .= y .* β .+ z .* α
     return y
 end
-function _generic_map_mul!(Y, A, X::AbstractMatrix)
-    for (Xi, Yi) in zip(eachcol(X), eachcol(Y))
-        mul!(Yi, A, Xi)
+_generic_map_mul!(Y, A, X::AbstractMatrix) =
+    (_columnwise_mul!(_unwrap_view(Y), A, _unwrap_view(X)); Y)
+_generic_map_mul!(Y, A, X::AbstractMatrix, α, β) =
+    (_columnwise_mul!(_unwrap_view(Y), A, _unwrap_view(X), α, β); Y)
+function _columnwise_mul!(Y, A, X, αβ...)
+    for (Xi, Yi) in zip(_eachcol(X), eachcol(Y))
+        mul!(Yi, A, Xi, αβ...)
     end
     return Y
 end
-function _generic_map_mul!(Y, A, X::AbstractMatrix, α, β)
-    for (Xi, Yi) in zip(eachcol(X), eachcol(Y))
-        mul!(Yi, A, Xi, α, β)
-    end
+# multiplication is slow for columns of complex adjoints, therefore conjugate the parent of
+# the destination in-place, and copy the columns of the source to a buffer
+const ComplexAdjoint = Adjoint{<:Complex,<:AbstractMatrix}
+function _columnwise_mul!(Y::ComplexAdjoint, A, X)
+    _columnwise_mul!(transpose(parent(Y)), A, X)
+    conj!(parent(Y))
     return Y
+end
+function _columnwise_mul!(Y::ComplexAdjoint, A, X, α, β)
+    iszero(β) || conj!(parent(Y))
+    _columnwise_mul!(transpose(parent(Y)), A, X, α, β)
+    conj!(parent(Y))
+    return Y
+end
+_eachcol(X) = eachcol(X)
+function _eachcol(X::ComplexAdjoint)
+    buffer = similar(parent(X), axes(X, 1))
+    return (copyto!(buffer, Xi) for Xi in eachcol(X))
 end
 function _generic_map_mul!(Y, A, s::Number)
     T = promote_type(eltype(A), typeof(s))
