@@ -237,24 +237,28 @@ end
     q(m, n) = [quat(rand(4)...) for _ in 1:m, _ in 1:n]
     A, B, C, D = rand(2, 3), rand(ComplexF64, 4, 2), rand(3, 3), rand(1, 3)
     F = LinearMap{Float64}((y, x) -> mul!(y, C, x), (y, x) -> mul!(y, C', x), 3; ismutating=true)
-    J, I3 = LinearMap(2I, 3), Matrix(2.0I, 3, 3)
+    J, I3 = LinearMap(2.0im * I, 3), Matrix(2.0im * I, 3, 3)
     LA, LB, LC, LD = map(LinearMap, (A, B, C, D))
-    for (maps, M) in (((LA, LB, LC, LD), kron(A, B, C, D)), ((LD, LC, LB, LA), kron(D, C, B, A)),
-                      ((LA, F, LB), kron(A, C, B)), ((J, LA, J), kron(I3, A, I3)), ((LB, J, J), kron(B, I3, I3)),
-                      ((J, J, F), kron(I3, I3, C)), (map(LinearMap, (q(2, 3), q(3, 2), q(2, 1))), nothing))
+    for (maps, M) in (((LA, LB, LC, LD), kron(A, B, C, D)), ((LA, F, LB), kron(A, C, B)),
+                      ((J, LB, J), kron(I3, B, I3)), ((LB, J, J), kron(B, I3, I3)), ((J, J, F), kron(I3, I3, C)),
+                      (map(LinearMap, (q(2, 3), q(3, 2), q(2, 1))), nothing))
         T = mapreduce(eltype, promote_type, maps)
-        for K in (LinearMaps.KroneckerMap{T}(maps), LinearMaps.KroneckerMap{T}(LinearMap[maps...]))
-            N = isnothing(M) ? Matrix(K) : M
-            for L in (K, K'), k in (0, 1, 4)
-                R = L === K ? N : N'
-                X = T <: Union{Real,Complex} ? rand(T, size(L, 2), k) : q(size(L, 2), k)
-                Y = zeros(T, size(L, 1), k)
-                @test mul!(Y, L, X) ≈ R * X
-                Z = zeros(T, size(L, 1) + 1, k + 2)
-                @test mul!(view(Z, 1:size(L, 1), 2:k+1), L, view(X, :, 1:k)) ≈ R * X
-                k == 1 && @test L * vec(X) ≈ R * vec(X)
-                T <: Union{Real,Complex} && @test mul!(copy(Y), L, X, 2, 3) ≈ 2R * X + 3Y
-            end
+        K = LinearMaps.KroneckerMap{T}(maps)
+        N = isnothing(M) ? Matrix(K) : M
+        # to limit compilation time, only use complex numbers and quaternions, and
+        # don't test all combinations of tuples, vectors and adjoints
+        for (L, R) in ((K, N), (LinearMaps.KroneckerMap{T}(LinearMap[maps...])', N')), k in (0, 1, 4)
+            X = T <: Union{Real,Complex} ? rand(T, size(L, 2), k) : q(size(L, 2), k)
+            Y = zeros(T, size(L, 1), k)
+            @test mul!(Y, L, X) ≈ R * X
+            k == 1 && @test L * vec(X) ≈ R * vec(X)
+            T <: Union{Real,Complex} && @test mul!(copy(Y), L, X, 2, 3) ≈ 2R * X + 3Y
         end
+    end
+    # non-contiguous arrays
+    for (K, N) in ((kron(LA, F, LB), kron(A, C, B)), (kron(J, LB, J), kron(I3, B, I3)))
+        X, Z = rand(ComplexF64, size(K, 2), 4), zeros(ComplexF64, size(K, 1) + 1, 6)
+        @test mul!(view(Z, 1:size(K, 1), 2:5), K, view(X, :, 1:4)) ≈ N * X
+        @test iszero(Z[end, :]) && iszero(Z[:, [1, 6]])
     end
 end
