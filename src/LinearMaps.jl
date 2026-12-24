@@ -284,7 +284,7 @@ function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
     y .= y .* β .+ z .* α
     return y
 end
-_unsafe_mul!(Y, Q::AbstractQ, s::Number) = _generic_map_mul!(Y, Q, s)
+_unsafe_mul!(Y, Q::AbstractQ, s::Number) = rmul!(copyto!(Y, Q), s)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number, α, β) = _generic_map_mul!(Y, WrappedMap(Q), s, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector, α, β) = _generic_map_mul!(y, A, x, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractMatrix) = _generic_map_mul!(y, A, x)
