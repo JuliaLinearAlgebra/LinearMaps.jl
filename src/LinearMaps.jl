@@ -422,10 +422,4 @@ LinearMap(A::MapOrVecOrMat, dims::Dims{2}; offset::Dims{2}) =
 LinearMap{T}(A::MapOrVecOrMat; kwargs...) where {T} = WrappedMap{T}(A; kwargs...)
 LinearMap{T}(f, args...; kwargs...) where {T} = FunctionMap{T}(f, args...; kwargs...)
 
-@static if !isdefined(Base, :get_extension)
-    include("../ext/LinearMapsChainRulesCoreExt.jl")
-    include("../ext/LinearMapsSparseArraysExt.jl")
-    include("../ext/LinearMapsStatisticsExt.jl")
-end
-
 end # module
