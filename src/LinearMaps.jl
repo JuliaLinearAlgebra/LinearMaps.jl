@@ -287,8 +287,6 @@ end
 # needed for multiplication from the right, not supported by LinearAlgebra on Julia v1.13
 _unsafe_mul!(Y::LinearAlgebra.AdjOrTransAbsMat, Q::AbstractQ, X::AbstractMatrix) = copyto!(Y, Q * X)
 _unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ, α, β) = (X .= X .* β .+ (Y * Q) .* α)
-# needed for disambiguation on Julia v1.6
-_unsafe_mul!(X, P::AbstractQ, Q::AbstractQ, α, β) = (X .= X .* β .+ (P * Q) .* α)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number) = rmul!(copyto!(Y, Q), s)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number, α, β) = _generic_map_mul!(Y, WrappedMap(Q), s, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector, α, β) = _generic_map_mul!(y, A, x, α, β)
