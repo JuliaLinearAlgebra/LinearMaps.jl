@@ -352,9 +352,9 @@ include("khatrirao.jl") # Khatri-Rao and face-splitting products
 include("fillmap.jl") # linear maps representing constantly filled matrices
 include("embeddedmap.jl") # embedded linear maps
 include("conversion.jl") # conversion of linear maps to matrices
+include("inversemap.jl")
 include("show.jl") # show methods for LinearMap objects
 include("getindex.jl") # getindex functionality
-include("inversemap.jl")
 include("trace.jl")
 
 """
