@@ -96,3 +96,26 @@ end
     test_getindex(FillMap(0.5, (5, 5)), fill(0.5, (5, 5)))
     test_getindex(LinearMap(0.5I, 5), Matrix(0.5I, 5, 5))
 end
+
+@testset "getindex of maps that alter their input" begin
+    A = rand(ComplexF64, 4, 4)
+    F! = LinearMap{ComplexF64}((y, x) -> (mul!(y, A, x); x .= 7; y), (y, x) -> (mul!(y, A', x); x .= 7; y), 4;
+                               ismutating=true)
+    @test F![:, 2] ≈ A[:, 2]
+    @test F![2, :] ≈ A[2, :]
+    @test F![:, 1:2] ≈ A[:, 1:2]
+    @test F![1:2, :] ≈ A[1:2, :]
+    @test F![[3, 1, 2, 4], :] ≈ A[[3, 1, 2, 4], :]
+    @test F![[3, 1, 2, 4, 1], :] ≈ A[[3, 1, 2, 4, 1], :] # columnwise
+end
+
+@testset "getindex without adjoint" begin
+    F = LinearMap(cumsum, 4)
+    @test_throws ErrorException F[1, :]
+    @test_throws ErrorException F[1:2, :]
+    @test F[[1, 2, 3, 4, 1], :] == Matrix(F)[[1, 2, 3, 4, 1], :]
+    # interrupts are not replaced by another error
+    I! = LinearMap{Float64}((y, x) -> y, (y, x) -> throw(InterruptException()), 4; ismutating=true)
+    @test_throws InterruptException I![1, :]
+    @test_throws InterruptException I![1:2, :]
+end

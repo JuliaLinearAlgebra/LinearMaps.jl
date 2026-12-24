@@ -21,7 +21,7 @@ Base.size(A::FillMap) = A.size
 MulStyle(::FillMap) = FiveArg()
 LinearAlgebra.issymmetric(A::FillMap) = A.size[1] == A.size[2]
 LinearAlgebra.ishermitian(A::FillMap) = isreal(A.λ) && A.size[1] == A.size[2]
-LinearAlgebra.isposdef(A::FillMap) = (size(A, 1) == size(A, 2) == 1 && isposdef(A.λ))
+LinearAlgebra.isposdef(A::FillMap) = (size(A, 1) == size(A, 2) == 1 && A.λ isa RealOrComplex && isposdef(A.λ))
 Base.:(==)(A::FillMap, B::FillMap) = A.λ == B.λ && A.size == B.size
 
 LinearAlgebra.adjoint(A::FillMap) = FillMap(adjoint(A.λ), reverse(A.size))
@@ -32,26 +32,12 @@ function _unsafe_mul!(y, A::FillMap, x::AbstractVector)
 end
 
 _unsafe_mul!(Y, A::FillMap, x::Number) = fill!(Y, A.λ*x)
-function _unsafe_mul!(Y, A::FillMap, x::Number, α, β)
-    LinearAlgebra._rmul_or_fill!(Y, β)
-    Y .+= A.λ*x*α
-    return Y
-end
-
-function _unsafe_mul!(y, A::FillMap, x::AbstractVector, α, β)
-    if iszero(α)
-        !isone(β) && rmul!(y, β)
-    else
+for In in (Number, AbstractVector)
+    @eval function _unsafe_mul!(y, A::FillMap, x::$In, α, β)
+        iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
         temp = A.λ * sum(x) * α
-        if iszero(β)
-            y .= temp
-        elseif isone(β)
-            y .+= temp
-        else
-            y .= y .* β .+ temp
-        end
+        return iszero(β) ? fill!(y, temp) : (y .= y .* β .+ temp)
     end
-    return y
 end
 
 Base.:(+)(A::FillMap, B::FillMap) = A.size == B.size ? FillMap(A.λ + B.λ, A.size) : throw(DimensionMismatch())
