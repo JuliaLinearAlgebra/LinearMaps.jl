@@ -87,7 +87,9 @@ function sparse(A::BlockDiagonalMap)
     return blockdiag(convert.(SparseMatrixCSC, A.maps)...)
 end
 Base.convert(::Type{AbstractMatrix}, A::BlockDiagonalMap) = sparse(A)
-sparse(A::KroneckerMap) = mapfoldl(sparse, kron, A.maps)
+function sparse(A::KroneckerMap)
+    return foldl(kron, map(L -> sparse(convert(AbstractMatrix, L)), A.maps))
+end
 function sparse(L::KroneckerSumMap)
     A, B = L.maps
     IA = sparse(Diagonal(ones(Bool, size(A, 1))))
