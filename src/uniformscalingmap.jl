@@ -47,8 +47,8 @@ Base.:(*)(J::UniformScalingMap, B::Union{AbstractMatrix,AbstractQ}) =
 Base.:(*)(A::Union{AbstractMatrix,AbstractQ}, J::UniformScalingMap) =
     size(A, 2) == J.M ? LinearMap(A) * J.λ : throw(DimensionMismatch("*"))
 # disambiguation
-Base.:(*)(xc::LinearAlgebra.AdjointAbsVec, J::UniformScalingMap) = xc * J.λ
-Base.:(*)(xt::LinearAlgebra.TransposeAbsVec, J::UniformScalingMap) = xt * J.λ
+Base.:(*)(xc::LinearAlgebra.AdjointAbsVec, J::UniformScalingMap) = (check_dim_mul(xc, J); xc * J.λ)
+Base.:(*)(xt::LinearAlgebra.TransposeAbsVec, J::UniformScalingMap) = (check_dim_mul(xt, J); xt * J.λ)
 
 # multiplication with vector/matrix
 for In in (AbstractVector, AbstractMatrix)
