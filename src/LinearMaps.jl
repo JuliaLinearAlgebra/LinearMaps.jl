@@ -429,10 +429,4 @@ LinearMap{T}(J::UniformScaling, M::Int, N::Int = M) where {T} =
     UniformScalingMap(convert(T, J.λ), M, N)
 LinearMap{T}(f, args...; kwargs...) where {T} = FunctionMap{T}(f, args...; kwargs...)
 
-@static if !isdefined(Base, :get_extension)
-    include("../ext/LinearMapsChainRulesCoreExt.jl")
-    include("../ext/LinearMapsSparseArraysExt.jl")
-    include("../ext/LinearMapsStatisticsExt.jl")
-end
-
 end # module
