@@ -121,8 +121,10 @@ end
             @test sparse(N) ≈ R
         end
     end
-    for Q in (qr(rand(5, 5)).Q, qr(rand(5, 3)).Q)
-        L = LinearMap(Q)
+    for T in (Float64, ComplexF64), n in (5, 3)
+        L = LinearMap(qr(rand(T, 5, n)).Q)
         @test sparse(L) ≈ convert(AbstractMatrix, L) ≈ Matrix(L)
+        @test Matrix(transpose(L) * L) ≈ transpose(Matrix(L)) * Matrix(L)
+        @test Matrix(transpose(L) * L') ≈ transpose(Matrix(L)) * Matrix(L)'
     end
 end

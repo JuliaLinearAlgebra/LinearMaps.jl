@@ -51,8 +51,9 @@ function Base.Matrix{T}(AB::CompositeMap{<:Any, <:Tuple{VecOrMatMap, LinearMap}}
     B, A = AB.maps
     require_one_based_indexing(B)
     Y = Matrix{T}(undef, size(AB))
-    x = similar(B.lmap, size(B, 1)) # A may alter its input
-    for (yi, bi) in zip(eachcol(Y), eachcol(B.lmap))
+    MB = B.lmap isa AbstractQ ? Matrix(B) : B.lmap # AbstractQs don't support eachcol
+    x = similar(MB, size(B, 1)) # A may alter its input
+    for (yi, bi) in zip(eachcol(Y), eachcol(MB))
         _unsafe_mul!(yi, A, copyto!(x, bi))
     end
     return Y
