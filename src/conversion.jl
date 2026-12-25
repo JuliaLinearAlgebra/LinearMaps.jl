@@ -30,6 +30,11 @@ Base.convert(::Type{T}, A::WrappedMap) where {T<:Matrix} = convert(T, A.lmap)
 Base.Matrix{T}(A::VectorMap) where {T} = copyto!(Matrix{eltype(T)}(undef, size(A)), A.lmap)
 Base.convert(::Type{T}, A::VectorMap) where {T<:Matrix} = T(A)
 Base.convert(::Type{AbstractMatrix}, A::WrappedMap) = convert(AbstractMatrix, A.lmap)
+Base.convert(::Type{AbstractMatrix}, A::VectorMap) = reshape(A.lmap, size(A))
+# Matrix(Q) has fewer columns than Q if the factorized matrix has more rows than columns
+Base.Matrix{T}(A::WrappedMap{<:Any,<:AbstractQ}) where {T} =
+    convert(Matrix{T}, copyto!(Matrix{eltype(A.lmap)}(undef, size(A)), A.lmap))
+Base.convert(::Type{T}, A::WrappedMap{<:Any,<:AbstractQ}) where {T<:Matrix} = T(A)
 
 # TransposeMap & AdjointMap
 for (T, t) in ((AdjointMap, adjoint), (TransposeMap, transpose))
