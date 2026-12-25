@@ -134,6 +134,11 @@ end
             @test mul!(copy(Z), Y, A, 2, 3) ≈ 2Y * R + 3Z
             @test mul!(copy(Z), Y, A, 0, 3) ≈ 3Z
         end
+        # transposed input
+        @test mul!(zeros(T, 3, 4), transpose(permutedims(Y)), LinearMap(K) * L) ≈ Y * K * M
+        # embedded matrix
+        E = LinearMap(LinearMap(K), (6, 4); offset=(1, 0))
+        @test mul!(zeros(T, 4, 4), [Y Y; Y Y][1:4, 1:6], E) ≈ [Y Y; Y Y][1:4, 2:5] * K
         # result with non-contiguous columns
         Z = view(zeros(T, 6, 4), 1:2:5, :)
         @test mul!(Z, Y, L) ≈ Y * M
