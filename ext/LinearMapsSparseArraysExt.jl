@@ -74,8 +74,13 @@ sparse(A::ScaledMap) = A.λ * sparse(A.lmap)
 sparse(A::AdjointMap) = copy(adjoint(sparse(A.lmap)))
 sparse(A::TransposeMap) = copy(transpose(sparse(A.lmap)))
 sparse(A::LinearCombination) = mapreduce(sparse, +, A.maps)
-sparse(A::CompositeMap{<:Any, <:Tuple{Vararg{Union{VecOrMatMap,UniformScalingMap}}}}) =
-    mapfoldl(sparse, (B, A) -> A * B, A.maps)
+# multiply by the scaling factors of UniformScalingMaps instead of by diagonal matrices
+_sparse(A::VecOrMatMap) = sparse(A)
+_sparse(J::UniformScalingMap) = J.λ
+function sparse(A::CompositeMap{<:Any, <:Tuple{Vararg{Union{VecOrMatMap,UniformScalingMap}}}})
+    S = mapfoldl(_sparse, (B, A) -> A * B, A.maps)
+    return S isa Number ? sparse(UniformScalingMap(S, size(A, 1))) : S
+end
 function sparse(A::BlockMap)
     return hvcat(
         A.rows,

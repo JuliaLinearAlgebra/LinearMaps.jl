@@ -109,6 +109,17 @@ end
 end
 
 @testset "conversion to sparse arrays" begin
+    # products with UniformScalingMaps
+    for q in (3, Quaternion(rand(4)...)), S in (sprand(5, 5, 0.3), sparse([Quaternion(rand(4)...) for _ in 1:5, _ in 1:5]))
+        LS, J = LinearMap(S), LinearMap(q * I, 5)
+        for (L, M) in ((prod((LS, J)), S * q), (prod((J, LS)), q * S), (prod((LS, J, LS)), S * q * S),
+                       (prod((J, J)), q * q * I(5)))
+            @test L isa LinearMaps.CompositeMap
+            @test sparse(L) isa SparseMatrixCSC
+            @test sparse(L) ≈ M
+        end
+    end
+
     A, B = sprand(ComplexF64, 5, 5, 0.3), sprand(5, 5, 0.3)
     LA, LB = LinearMap(A), LinearMap(B)
     F = LinearMap{Float64}(x -> B * x, x -> B' * x, 5)
