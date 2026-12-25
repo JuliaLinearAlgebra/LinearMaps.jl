@@ -1,4 +1,4 @@
-using Test, LinearMaps, LinearAlgebra
+using Test, LinearMaps, LinearAlgebra, SparseArrays
 using Quaternions: quat
 
 function left_tester(L::LinearMap{T}) where {T}
@@ -117,4 +117,32 @@ end
             @test mul!(copy(X), Z, M, α, 2) ≈ prod(Z, MM) * α + X * 2
         end
     end
+end
+
+@testset "left multiplication with AbstractQs" begin
+    for T in (Float64, ComplexF64), F in (qr(rand(T, 4, 4)), qr(sparse(rand(T, 4, 4))))
+        Q = F.Q
+        M = Q * Matrix{T}(I, 4, 4)
+        L = LinearMap(Q)
+        K = rand(T, 4, 4)
+        Y = rand(T, 3, 4)
+        for (A, R) in ((L, M), (L', M'), (transpose(L), transpose(M)), (2L, 2M),
+                        (LinearMap(K) * L, K * M), ([L LinearMap(K)], [M K]))
+            Z = rand(T, 3, size(R, 2))
+            @test mul!(copy(Z), Y, A) ≈ Y * R
+            @test mul!(copy(Z), Y, A, 2, 0) ≈ 2Y * R
+            @test mul!(copy(Z), Y, A, 2, 3) ≈ 2Y * R + 3Z
+            @test mul!(copy(Z), Y, A, 0, 3) ≈ 3Z
+        end
+        # result with non-contiguous columns
+        Z = view(zeros(T, 6, 4), 1:2:5, :)
+        @test mul!(Z, Y, L) ≈ Y * M
+        @test mul!(view(zeros(T, 2, 4), 1, :), L, K[:, 1]) ≈ M * K[:, 1]
+    end
+    # multiplication is performed in place
+    L = LinearMap(qr(rand(200, 200)).Q)
+    X, Y = zeros(200, 200), rand(200, 200)
+    rmul!(X, L.lmap')
+    mul!(X, Y, 2L)
+    @test (@allocated mul!(X, Y, 2L)) < (@allocated rmul!(X, L.lmap)) + sizeof(X) ÷ 2
 end

@@ -303,16 +303,34 @@ _unwrap_view(X) = X
 function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
     if iszero(β)
-        mul!(y, Q, x)
+        _unsafe_mul!(y, Q, x)
         return isone(α) ? y : rmul!(y, α)
     end
     z = Q * x
     y .= y .* β .+ z .* α
     return y
 end
-# needed for multiplication from the right, not supported by LinearAlgebra on Julia v1.13
-_unsafe_mul!(Y::LinearAlgebra.AdjOrTransAbsMat, Q::AbstractQ, X::AbstractMatrix) = copyto!(Y, Q * X)
-_unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ, α, β) = (X .= X .* β .+ (Y * Q) .* α)
+# multiplication from the right is performed in place: X' = Q * Y' ⇔ X = Y * Q'
+_unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ) = _rmul!(copyto!(X, Y), Q)
+_unsafe_mul!(X::Adjoint{<:Any,<:AbstractMatrix}, Q::AbstractQ, Y::AbstractMatrix) =
+    (_rmul!(copyto!(parent(X), Y'), Q'); X)
+# transpose(X) = Q * transpose(Y) ⇔ conj(X) = conj(Y) * Q'
+_unsafe_mul!(X::Transpose{<:Any,<:AbstractMatrix}, Q::AbstractQ, Y::AbstractMatrix) =
+    (conj!(_rmul!(copyto!(parent(X), Y'), Q')); X)
+function _unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(X, β)
+    if iszero(β)
+        _unsafe_mul!(X, Y, Q)
+        return isone(α) ? X : rmul!(X, α)
+    end
+    X .= X .* β .+ (Y * Q) .* α
+    return X
+end
+# AbstractQs can be applied in place to arrays with contiguous columns only
+_iscontiguous(X) = X isa StridedVecOrMat && stride(X, 1) == 1
+_rmul!(X, Q) = _iscontiguous(X) ? rmul!(X, Q) : copyto!(X, copyto!(similar(X), X) * Q)
+_unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat) = _iscontiguous(y) ? mul!(y, Q, x) : copyto!(y, Q * x)
+_unsafe_mul!(X::AdjOrTransView, Q::AbstractQ, Y::AbstractMatrix) = (_unsafe_mul!(_unwrap_view(X), Q, Y); X)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number) = rmul!(copyto!(Y, Q), s)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number, α, β) = _generic_map_mul!(Y, WrappedMap(Q), s, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector, α, β) = _generic_map_mul!(y, A, x, α, β)
