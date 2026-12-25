@@ -67,18 +67,25 @@ end
 Base.convert(::Type{SparseMatrixCSC}, A::LinearMap) = sparse(A)
 SparseMatrixCSC(A::LinearMap) = sparse(A)
 
-sparse(A::VecOrMatMap) = convert(SparseMatrixCSC, convert(AbstractMatrix, A))
+# like for arrays, sparse(A) returns a copy, but convert(SparseMatrixCSC, A) may not
+sparse(A::VecOrMatMap) = sparse(convert(AbstractMatrix, A))
+Base.convert(::Type{SparseMatrixCSC}, A::VecOrMatMap) =
+    convert(SparseMatrixCSC, convert(AbstractMatrix, A))
 sparse(A::WrappedMap) = sparse(A.lmap)
 sparse(J::UniformScalingMap) = sparse(Diagonal(fill(J.λ, J.M)))
-sparse(A::ScaledMap) = A.λ * sparse(A.lmap)
-sparse(A::AdjointMap) = copy(adjoint(sparse(A.lmap)))
-sparse(A::TransposeMap) = copy(transpose(sparse(A.lmap)))
-sparse(A::LinearCombination) = mapreduce(sparse, +, A.maps)
+sparse(A::ScaledMap) = A.λ * convert(SparseMatrixCSC, A.lmap)
+sparse(A::AdjointMap) = copy(adjoint(convert(SparseMatrixCSC, A.lmap)))
+sparse(A::TransposeMap) = copy(transpose(convert(SparseMatrixCSC, A.lmap)))
+function sparse(A::LinearCombination)
+    length(A.maps) == 1 && return sparse(first(A.maps))
+    return mapreduce(L -> convert(SparseMatrixCSC, L), +, A.maps)
+end
 # multiply by the scaling factors of UniformScalingMaps instead of by diagonal matrices
-_sparse(A::VecOrMatMap) = sparse(A)
-_sparse(J::UniformScalingMap) = J.λ
+_sparse_or_scalar(A::VecOrMatMap) = convert(SparseMatrixCSC, A)
+_sparse_or_scalar(J::UniformScalingMap) = J.λ
 function sparse(A::CompositeMap{<:Any, <:Tuple{Vararg{Union{VecOrMatMap,UniformScalingMap}}}})
-    S = mapfoldl(_sparse, (B, A) -> A * B, A.maps)
+    length(A.maps) == 1 && return sparse(first(A.maps))
+    S = mapfoldl(_sparse_or_scalar, (B, A) -> A * B, A.maps)
     return S isa Number ? sparse(UniformScalingMap(S, size(A, 1))) : S
 end
 function sparse(A::BlockMap)
@@ -97,9 +104,9 @@ function sparse(A::KroneckerMap)
 end
 function sparse(L::KroneckerSumMap)
     A, B = L.maps
-    IA = sparse(Diagonal(ones(Bool, size(A, 1))))
-    IB = sparse(Diagonal(ones(Bool, size(B, 1))))
-    return kron(sparse(A), IB) + kron(IA, sparse(B))
+    IA = sparse(true*I, size(A)...)
+    IB = sparse(true*I, size(B)...)
+    return kron(convert(SparseMatrixCSC, A), IB) + kron(IA, convert(SparseMatrixCSC, B))
 end
 
 end # module LinearMapsSparseArraysExt

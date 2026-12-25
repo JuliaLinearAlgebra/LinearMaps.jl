@@ -123,6 +123,15 @@ end
     A, B = sprand(ComplexF64, 5, 5, 0.3), sprand(5, 5, 0.3)
     LA, LB = LinearMap(A), LinearMap(B)
     F = LinearMap{Float64}(x -> B * x, x -> B' * x, 5)
+
+    # sparse returns a copy, as for arrays
+    @test convert(SparseMatrixCSC, LA) === A
+    for L in (LA, LA', 1LA, sum([LA]), prod((LA,)), sum((LA,)), [LA;], blockdiag(LA), LinearMap(LA))
+        S = sparse(L)
+        fill!(nonzeros(S), 0)
+        @test !iszero(A)
+    end
+
     for (L, M) in ((LA + LB, A + B), (LA + 3I, A + 3I), (LA + F, A + B), (LA * LB * LA, A * B * A),
                    (2 * (LA + LB), 2 * (A + B)), (kron(LA, LB), kron(A, B)), (F, B),
                    (kronsum(LA, LB), kron(A, I(5)) + kron(I(5), B)))
