@@ -404,8 +404,8 @@ For the function-based constructor, there is one more keyword argument:
 * `ismutating::Bool` : flags whether the function acts as a mutating matrix multiplication
   `f(y,x)` where the result vector `y` is the first argument (in case of `true`),
   or as a normal matrix multiplication that is called as `y=f(x)` (in case of `false`).
-  The default value is guessed by looking at the number of arguments of the first
-  occurrence of `f` in the method table.
+  By default, `f` is considered mutating if it has a method with two arguments, but none
+  with a single argument.
 
 For the `EmbeddedMap` constructors, `dims` specifies the total dimensions of the map. The
 `index` argument specifies two collections of indices `inds1` and `inds2`, such that for

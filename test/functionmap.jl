@@ -134,3 +134,49 @@ using Test, LinearMaps, LinearAlgebra
     @test adjoint(L) * v ≈ A'v ≈ mul!(w, L', v)
     @test transpose(L) * v ≈ transpose(A)*v ≈ mul!(w, transpose(L), v)
 end
+
+@testset "length of function results" begin
+    short = LinearMap{Float64}(x -> x[1:2], x -> [x; x], 3)
+    y = zeros(3)
+    for L in (short, short', 2short, short + short)
+        @test_throws DimensionMismatch L * ones(3)
+        @test_throws DimensionMismatch mul!(y, L, ones(3))
+        @test_throws DimensionMismatch Matrix(L)
+    end
+    @test_throws DimensionMismatch LinearMap{Float64}(sum, 2, 3) * ones(3)
+    # functions may return a number instead of a vector of length 1
+    a = rand(ComplexF64, 3)
+    L = LinearMap{ComplexF64}(x -> transpose(a) * x, y -> conj(a) * y[1], 1, 3)
+    R, A, x = transpose(a), rand(2, 1), rand(ComplexF64, 3)
+    @test L * x isa Vector{ComplexF64}
+    @test L * x ≈ [R * x]
+    @test (L + L) * x ≈ [2 * (R * x)]
+    @test (LinearMap(A) * L) * x ≈ A * [R * x]
+    @test mul!(zeros(ComplexF64, 1), L, x) ≈ [R * x]
+    @test Matrix(L) ≈ Matrix(R)
+    C = LinearMap{ComplexF64}(y -> conj(a) * y[1], x -> transpose(a) * x, 3, 1)
+    @test C' * x ≈ [R * x]
+    @test transpose(C) * x ≈ [conj(R * conj(x))]
+end
+
+@testset "detection of mutating functions" begin
+    optional(x, p=2) = p * x
+    optional!(y, x, p=2) = (y .= p .* x)
+    both(x) = 2x
+    both(y, x) = (y .= 2 .* x)
+    keyword(x; p=2) = p * x
+    vararg!(y, x...) = (y .= 2 .* x[1])
+    function nomethods end
+    x = rand(3)
+    for (f, iip) in ((optional, false), (optional!, true), (both, false), (keyword, false),
+                     (vararg!, true), (x -> 2x, false), ((y, x) -> (y .= 2 .* x), true))
+        L = LinearMap{Float64}(f, 3)
+        @test LinearMaps.MulStyle(L) === (iip ? LinearMaps.ThreeArg() : LinearMaps.TwoArg())
+        @test L * x ≈ 2x
+        @test mul!(similar(x), L, x) ≈ 2x
+    end
+    @test LinearMap(-, 3) * x == -x
+    @test LinearMaps.MulStyle(LinearMap(cumsum, 3)) === LinearMaps.TwoArg()
+    @test LinearMaps.MulStyle(LinearMap(cumsum!, 3)) === LinearMaps.ThreeArg()
+    @test LinearMap(nomethods, 3) isa FunctionMap
+end
