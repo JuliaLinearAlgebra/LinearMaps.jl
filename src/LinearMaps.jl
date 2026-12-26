@@ -284,6 +284,9 @@ function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
     y .= y .* β .+ z .* α
     return y
 end
+# needed for multiplication from the right, not supported by LinearAlgebra on Julia v1.13
+_unsafe_mul!(Y::LinearAlgebra.AdjOrTransAbsMat, Q::AbstractQ, X::AbstractMatrix) = copyto!(Y, Q * X)
+_unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ, α, β) = (X .= X .* β .+ (Y * Q) .* α)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number) = rmul!(copyto!(Y, Q), s)
 _unsafe_mul!(Y, Q::AbstractQ, s::Number, α, β) = _generic_map_mul!(Y, WrappedMap(Q), s, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector, α, β) = _generic_map_mul!(y, A, x, α, β)
@@ -352,9 +355,9 @@ include("khatrirao.jl") # Khatri-Rao and face-splitting products
 include("fillmap.jl") # linear maps representing constantly filled matrices
 include("embeddedmap.jl") # embedded linear maps
 include("conversion.jl") # conversion of linear maps to matrices
+include("inversemap.jl")
 include("show.jl") # show methods for LinearMap objects
 include("getindex.jl") # getindex functionality
-include("inversemap.jl")
 include("trace.jl")
 
 """
@@ -428,11 +431,5 @@ LinearMap{T}(A::MapOrVecOrMat; kwargs...) where {T} = WrappedMap{T}(A; kwargs...
 LinearMap{T}(J::UniformScaling, M::Int, N::Int = M) where {T} =
     UniformScalingMap(convert(T, J.λ), M, N)
 LinearMap{T}(f, args...; kwargs...) where {T} = FunctionMap{T}(f, args...; kwargs...)
-
-@static if !isdefined(Base, :get_extension)
-    include("../ext/LinearMapsChainRulesCoreExt.jl")
-    include("../ext/LinearMapsSparseArraysExt.jl")
-    include("../ext/LinearMapsStatisticsExt.jl")
-end
 
 end # module

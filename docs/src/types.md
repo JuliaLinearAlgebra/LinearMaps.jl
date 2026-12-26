@@ -193,8 +193,7 @@ as in the usual matrix case: `transpose(A) * x` and `mul!(y, A', x)`, for instan
   to use its `transpose` or `adjoint`).
 
 !!! note
-    In Julia versions v1.9 and higher, conversion to sparse matrices requires loading
-    `SparseArrays.jl` by the user in advance.
+    Conversion to sparse matrices requires loading `SparseArrays.jl` by the user in advance.
 
 ### Slicing methods
 
@@ -212,5 +211,4 @@ Natural function overloads for `Base.sum`, `Base.prod`, `Statistics.mean` and `L
 exist.
 
 !!! note
-    In Julia versions v1.9 and higher, creating the mean linear operator requires loading
-    `Statistics.jl` by the user in advance.
+    Creating the mean linear operator requires loading `Statistics.jl` by the user in advance.
