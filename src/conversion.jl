@@ -35,6 +35,7 @@ Base.convert(::Type{AbstractMatrix}, A::VectorMap) = reshape(A.lmap, size(A))
 Base.Matrix{T}(A::WrappedMap{<:Any,<:AbstractQ}) where {T} =
     convert(Matrix{T}, copyto!(Matrix{eltype(A.lmap)}(undef, size(A)), A.lmap))
 Base.convert(::Type{T}, A::WrappedMap{<:Any,<:AbstractQ}) where {T<:Matrix} = T(A)
+Base.convert(::Type{AbstractMatrix}, A::WrappedMap{<:Any,<:AbstractQ}) = Matrix(A)
 
 # TransposeMap & AdjointMap
 for (T, t) in ((AdjointMap, adjoint), (TransposeMap, transpose))
@@ -50,19 +51,23 @@ function Base.Matrix{T}(AB::CompositeMap{<:Any, <:Tuple{VecOrMatMap, LinearMap}}
     B, A = AB.maps
     require_one_based_indexing(B)
     Y = Matrix{T}(undef, size(AB))
-    for (yi, bi) in zip(eachcol(Y), eachcol(B.lmap))
-        _unsafe_mul!(yi, A, bi)
+    MB = B.lmap isa AbstractQ ? Matrix(B) : B.lmap # AbstractQs don't support eachcol
+    x = similar(MB, size(B, 1)) # A may alter its input
+    for (yi, bi) in zip(eachcol(Y), eachcol(MB))
+        _unsafe_mul!(yi, A, copyto!(x, bi))
     end
     return Y
 end
-for ((TA, fieldA), (TB, fieldB)) in (((VecOrMatMap, :lmap), (VecOrMatMap, :lmap)),
-                                     ((VecOrMatMap, :lmap), (UniformScalingMap, :λ)),
-                                     ((UniformScalingMap, :λ), (VecOrMatMap, :lmap)))
-    @eval function Base.convert(::Type{AbstractMatrix},
-                                AB::CompositeMap{<:Any,<:Tuple{$TB,$TA}})
-        B, A = AB.maps
-        return A.$fieldA*B.$fieldB
-    end
+# products with row vectors may be scalars or not defined
+_matrix_or_scalar(A::VecOrMatMap) =
+    A.lmap isa LinearAlgebra.AdjOrTransAbsVec ? Matrix(A) : convert(AbstractMatrix, A)
+_matrix_or_scalar(J::UniformScalingMap) = J.λ
+function Base.convert(::Type{AbstractMatrix},
+        AB::Union{CompositeMap{<:Any,<:Tuple{VecOrMatMap,VecOrMatMap}},
+                  CompositeMap{<:Any,<:Tuple{VecOrMatMap,UniformScalingMap}},
+                  CompositeMap{<:Any,<:Tuple{UniformScalingMap,VecOrMatMap}}})
+    B, A = AB.maps
+    return _matrix_or_scalar(A) * _matrix_or_scalar(B)
 end
 function Base.Matrix{T}(AB::CompositeMap{<:Any, <:Tuple{VecOrMatMap, VecOrMatMap}}) where {T}
     B, A = AB.maps
