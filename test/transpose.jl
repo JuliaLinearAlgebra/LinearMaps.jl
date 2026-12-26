@@ -48,3 +48,24 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
         end
     end
 end
+
+@testset "transpose/adjoint of complex hermitian and symmetric maps" begin
+    A = rand(ComplexF64, 4, 4)
+    α, β = rand(ComplexF64, 2)
+    x, w = rand(ComplexF64, 4), rand(ComplexF64, 4)
+    X, W, V = rand(ComplexF64, 4, 3), rand(ComplexF64, 4, 3), rand(ComplexF64, 4, 4)
+    for (M, props) in ((A + A', (; ishermitian=true)), (A + transpose(A), (; issymmetric=true))),
+            f in (x -> M * x, (y, x) -> mul!(y, M, x))
+        L = LinearMap{ComplexF64}(f, 4; props...)
+        for transform in (transpose, adjoint, transpose ∘ adjoint)
+            tL, tM = transform(L), transform(M)
+            @test Matrix(tL) ≈ tM
+            @test mul!(copy(w), tL, x) ≈ tM * x
+            @test mul!(copy(W), tL, X) ≈ tM * X
+            @test mul!(copy(V), tL, 2) ≈ tM * 2
+            @test mul!(copy(w), tL, x, α, β) ≈ tM * x * α + w * β
+            @test mul!(copy(W), tL, X, α, β) ≈ tM * X * α + W * β
+            @test mul!(copy(V), tL, 2, α, β) ≈ tM * (2 * α) + V * β
+        end
+    end
+end
