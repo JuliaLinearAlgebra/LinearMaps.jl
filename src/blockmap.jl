@@ -84,15 +84,16 @@ julia> L * ones(Int, 6)
 """
 function Base.hcat(As::Union{LinearMap, UniformScaling, AbstractArray, AbstractQ}...)
     T = promote_type(map(eltype, As)...)
-    nbc = length(As)
+    nrows = _commonsize(As, 1)
+    return BlockMap{T}(map(A -> promote_to_lmap(nrows, 1, A), As), (length(As),))
+end
 
-    # find first non-UniformScaling to detect number of rows
+# size of the first non-UniformScaling
+function _commonsize(As, dim)
     j = findfirst(A -> !isa(A, UniformScaling), As)
     # this should not happen, function should only be called with at least one LinearMap
     @assert !isnothing(j)
-    @inbounds nrows = size(As[j], 1)::Int
-    
-    return BlockMap{T}(promote_to_lmaps(ntuple(_ -> nrows, Val(nbc)), 1, 1, As...), (nbc,))
+    return @inbounds size(As[j], dim)::Int
 end
 
 ############
@@ -122,16 +123,8 @@ julia> L * ones(Int, 3)
 """
 function Base.vcat(As::Union{LinearMap, UniformScaling, AbstractArray, AbstractQ}...)
     T = promote_type(map(eltype, As)...)
-    nbr = length(As)
-
-    # find first non-UniformScaling to detect number of rows
-    j = findfirst(A -> !isa(A, UniformScaling), As)
-    # this should not happen, function should only be called with at least one LinearMap
-    @assert !isnothing(j)
-    @inbounds ncols = size(As[j], 2)::Int
-
-    rows = ntuple(_ -> 1, Val(nbr))
-    return BlockMap{T}(promote_to_lmaps(ntuple(_ -> ncols, Val(nbr)), 1, 2, As...), rows)
+    ncols = _commonsize(As, 2)
+    return BlockMap{T}(map(A -> promote_to_lmap(ncols, 2, A), As), map(_ -> 1, As))
 end
 
 ############
@@ -211,7 +204,8 @@ function Base.hvcat(rows::Tuple{Vararg{Int}}, As::Union{LinearMap, UniformScalin
         j += rows[i]
     end
 
-    return BlockMap{T}(promote_to_lmaps(n, 1, 1, As...), rows)
+    ns = ntuple(k -> n[k], Val(length(As)))
+    return BlockMap{T}(map((nk, A) -> promote_to_lmap(nk, 1, A), ns, As), rows)
 end
 
 function check_dim(A, dim, n)
@@ -219,13 +213,8 @@ function check_dim(A, dim, n)
     return nothing
 end
 
-promote_to_lmaps_(n::Int, dim, A::AbstractVecOrMat) = (check_dim(A, dim, n); LinearMap(A))
-promote_to_lmaps_(n::Int, dim, J::UniformScaling) = UniformScalingMap(J.λ, n)
-promote_to_lmaps_(n::Int, dim, A::LinearMap) = (check_dim(A, dim, n); A)
-promote_to_lmaps(n, k, dim) = ()
-promote_to_lmaps(n, k, dim, A) = (promote_to_lmaps_(n[k], dim, A),)
-@inline promote_to_lmaps(n, k, dim, A, B, Cs...) =
-    (promote_to_lmaps_(n[k], dim, A), promote_to_lmaps_(n[k+1], dim, B), promote_to_lmaps(n, k+2, dim, Cs...)...)
+promote_to_lmap(n::Int, dim, J::UniformScaling) = UniformScalingMap(J.λ, n)
+promote_to_lmap(n::Int, dim, A::MapOrVecOrMat) = (check_dim(A, dim, n); convert(LinearMap, A))
 
 ############
 # basic methods
@@ -237,37 +226,17 @@ function isblocksquare(A::BlockMap)
     return all(==(N), rows)
 end
 
-symindex(i, N) = ((k, l) = divrem(i-1, N); return k + l * N + 1)
-
 # the following rules are sufficient but not necessary
-function LinearAlgebra.issymmetric(A::BlockMap)
+LinearAlgebra.issymmetric(A::BlockMap) = _isblocksymmetric(issymmetric, transpose, A)
+LinearAlgebra.ishermitian(A::BlockMap) = _isblocksymmetric(ishermitian, adjoint, A)
+function _isblocksymmetric(isprop, transform, A::BlockMap)
     isblocksquare(A) || return false
     N = length(A.rows)
-    maps = A.maps
-    for i in 1:N*N
-        isym = symindex(i, N)
-        if (i == isym && !issymmetric(maps[i]))
-            return false
-        elseif (maps[i] != transpose(maps[isym]))
-            return false
-        end
+    block(i, j) = A.maps[(i-1)*N + j] # blocks are stored row-wise
+    return all(1:N) do i
+        isprop(block(i, i))::Bool &&
+            all(j -> (block(i, j) == transform(block(j, i)))::Bool, i+1:N)
     end
-    return true
-end
-
-function LinearAlgebra.ishermitian(A::BlockMap)
-    isblocksquare(A) || return false
-    N = length(A.rows)
-    maps = A.maps
-    for i in 1:N*N
-        isym = symindex(i, N)
-        if (i == isym && !ishermitian(maps[i]))
-            return false
-        elseif (maps[i] != adjoint(maps[isym]))
-            return false
-        end
-    end
-    return true
 end
 
 ############
@@ -281,142 +250,72 @@ Base.:(==)(A::BlockMap, B::BlockMap) =
 # multiplication helper functions
 ############
 
+function _blockmul!(y, A, x::Number, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    maps, yinds, xinds = A.maps, A.rowranges, A.colranges
+    mapind = 0
+    for (row, yi) in zip(A.rows, yinds), _ in 1:row
+        mapind += 1
+        _tilemul!(view(y, yi, xinds[mapind]), maps[mapind], x, α, β)
+    end
+    return y
+end
 function _blockmul!(y, A, x, α, β)
-    if iszero(α)
-        iszero(β) && return fill!(y, zero(eltype(y)))
-        isone(β) && return y
-        return rmul!(y, β)
-    end
-    return __blockmul!(MulStyle(A), y, A, x, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    # provide one global intermediate storage array if necessary
+    needs_storage = MulStyle(A) === ThreeArg() && (!iszero(β) || any(>(1), A.rows))
+    return needs_storage ?
+        __blockmul!(y, A, x, α, β, similar(y)) :
+        __blockmul!(y, A, x, α, β, nothing)
 end
-
-__blockmul!(::MulStyle, y, A, x::Number, α, β)  = ___blockmul!(y, A, x, α, β)
-function ___blockmul!(y, A, x::Number, α, β)
-    maps, rows, yinds, xinds = A.maps, A.rows, A.rowranges, A.colranges
+function __blockmul!(y, A, x, α, β, z)
+    maps, yinds, xinds = A.maps, A.rowranges, A.colranges
     mapind = 0
-    if iszero(β)
-        s = x*α
-        for (row, yi) in zip(rows, yinds)
-            mapind += 1
-            _unsafe_mul!(view(y, yi, xinds[mapind]), maps[mapind], s)
-            for _ in 2:row
-                mapind += 1
-                _unsafe_mul!(view(y, yi, xinds[mapind]), maps[mapind], s)
-            end
-        end
-    else
-        for (row, yi) in zip(rows, yinds)
-            mapind += 1
-            _unsafe_mul!(view(y, yi, xinds[mapind]), maps[mapind], x, α, β)
-            for _ in 2:row
-                mapind += 1
-                _unsafe_mul!(view(y, yi, xinds[mapind]), maps[mapind], x, α, β)
-            end
-        end
-    end
-    return y
-end
-
-# provide one global intermediate storage vector if necessary
-__blockmul!(::FiveArg, y, A, x::AbstractVecOrMat, α, β)  = ___blockmul!(y, A, x, α, β, nothing)
-__blockmul!(::ThreeArg, y, A, x::AbstractVecOrMat, α, β) = ___blockmul!(y, A, x, α, β, similar(y))
-__blockmul!(::TwoArg, y, A, x::AbstractVecOrMat, α, β)  = ___blockmul!(y, A, x, α, β, nothing)
-function ___blockmul!(y, A, x, α, β, ::Nothing)
-    maps, rows, yinds, xinds = A.maps, A.rows, A.rowranges, A.colranges
-    mapind = 0
-    for (row, yi) in zip(rows, yinds)
+    for (row, yi) in zip(A.rows, yinds)
         yrow = selectdim(y, 1, yi)
-        mapind += 1
-        _unsafe_mul!(yrow, maps[mapind], selectdim(x, 1, xinds[mapind]), α, β)
-        for _ in 2:row
+        zrow = isnothing(z) ? nothing : selectdim(z, 1, yi)
+        for k in 1:row
             mapind += 1
-            _unsafe_mul!(yrow, maps[mapind], selectdim(x, 1, xinds[mapind]), α, true)
-        end
-    end
-    return y
-end
-function ___blockmul!(y, A, x, α, β, z)
-    maps, rows, yinds, xinds = A.maps, A.rows, A.rowranges, A.colranges
-    mapind = 0
-    for (row, yi) in zip(rows, yinds)
-        yrow = selectdim(y, 1, yi)
-        zrow = selectdim(z, 1, yi)
-        mapind += 1
-        xrow = selectdim(x, 1, xinds[mapind])
-        if MulStyle(maps[mapind]) === ThreeArg() && !iszero(β)
-            !isone(β) && rmul!(yrow, β)
-            muladd!(ThreeArg(), yrow, maps[mapind], xrow, α, zrow)
-        else
-            _unsafe_mul!(yrow, maps[mapind], xrow, α, β)
-        end
-        for _ in 2:row
-            mapind +=1
             xrow = selectdim(x, 1, xinds[mapind])
-            muladd!(MulStyle(maps[mapind]), yrow, maps[mapind], xrow, α, zrow)
+            _tilemul!(yrow, maps[mapind], xrow, α, k == 1 ? β : true, zrow)
         end
     end
     return y
+end
+# 3-arg multiplication may need less intermediate storage
+_tilemul!(y, A, x::Number, α, β) =
+    iszero(β) ? _unsafe_mul!(y, A, x * α) : _unsafe_mul!(y, A, x, α, β)
+function _tilemul!(y, A, x, α, β, z)
+    if MulStyle(A) === ThreeArg() && !iszero(β)
+        isone(β) || rmul!(y, β)
+        return muladd!(ThreeArg(), y, A, x, α, z)
+    else
+        return _unsafe_mul!(y, A, x, α, β)
+    end
 end
 
-function _transblockmul!(y, A, x, α, β, transform)
-    if iszero(α)
-        iszero(β) && return fill!(y, zero(eltype(y)))
-        isone(β) && return y
-        return rmul!(y, β)
-    else
-        return __transblockmul!(y, A, x, α, β, transform)
-    end
-end
-function __transblockmul!(y, A, x::Number, α, β, transform)
-    maps, rows, xinds, yinds = A.maps, A.rows, A.rowranges, A.colranges
-    if iszero(β)
-        s = x*α
-        # first block row (rowind = 1) of A, meaning first block column of A', fill all of y
-        for rowind in 1:first(rows)
-            _unsafe_mul!(view(y, yinds[rowind], first(xinds)), transform(maps[rowind]), s)
-        end
-        mapind = first(rows)
-        # subsequent block rows of A (block columns of A')
-        @inbounds for i in 2:length(rows), _ in 1:rows[i]
-            mapind +=1
-            _unsafe_mul!(view(y, yinds[mapind], xinds[i]), transform(maps[mapind]), s)
-        end
-    else
-        # first block row (rowind = 1) of A, meaning first block column of A', fill all of y
-        for rowind in 1:first(rows)
-            ytile = view(y, yinds[rowind], first(xinds))
-            _unsafe_mul!(ytile, transform(maps[rowind]), x, α, β)
-        end
-        mapind = first(rows)
-        # subsequent block rows of A (block columns of A'),
-        # add results to corresponding parts of y
-        # TODO: think about multithreading
-        @inbounds for i in 2:length(rows), _ in 1:rows[i]
-            mapind +=1
-            ytile = view(y, yinds[mapind], xinds[i])
-            _unsafe_mul!(ytile, transform(maps[mapind]), x, α, β)
-        end
+# block rows of A are block columns of A'
+function _transblockmul!(y, A, x::Number, α, β, transform)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    maps, xinds, yinds = A.maps, A.rowranges, A.colranges
+    mapind = 0
+    for (row, xi) in zip(A.rows, xinds), _ in 1:row
+        mapind += 1
+        _tilemul!(view(y, yinds[mapind], xi), transform(maps[mapind]), x, α, β)
     end
     return y
 end
-function __transblockmul!(y, A, x, α, β, transform)
-    maps, rows, xinds, yinds = A.maps, A.rows, A.rowranges, A.colranges
-    # first block row (rowind = 1) of A, meaning first block column of A', fill all of y
-    xrow = selectdim(x, 1, first(xinds))
-    for rowind in 1:first(rows)
-        yrow = selectdim(y, 1, yinds[rowind])
-        _unsafe_mul!(yrow, transform(maps[rowind]), xrow, α, β)
-    end
-    mapind = first(rows)
-    # subsequent block rows of A (block columns of A'),
-    # add results to corresponding parts of y
-    # TODO: think about multithreading
-    @inbounds for i in 2:length(rows)
+function _transblockmul!(y, A, x, α, β, transform)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    maps, xinds, yinds = A.maps, A.rowranges, A.colranges
+    mapind = 0
+    for (i, row) in enumerate(A.rows)
         xrow = selectdim(x, 1, xinds[i])
-        for _ in 1:rows[i]
-            mapind +=1
+        for _ in 1:row
+            mapind += 1
             yrow = selectdim(y, 1, yinds[mapind])
-            _unsafe_mul!(yrow, transform(maps[mapind]), xrow, α, true)
+            # the first block row of A fills all of y, subsequent ones are added
+            _unsafe_mul!(yrow, transform(maps[mapind]), xrow, α, i == 1 ? β : true)
         end
     end
     return y
@@ -426,46 +325,15 @@ end
 # multiplication with vectors & matrices
 ############
 
-for In in (AbstractVector, AbstractMatrix)
-    @eval begin
-        function _unsafe_mul!(y, A::BlockMap, x::$In)
-            require_one_based_indexing(y, x)
-            return _blockmul!(y, A, x, true, false)
-        end
-        function _unsafe_mul!(y, A::BlockMap, x::$In, α, β)
-            require_one_based_indexing(y, x)
-            return _blockmul!(y, A, x, α, β)
-        end
+for In in (AbstractVector, AbstractMatrix, Number)
+    @eval function _unsafe_mul!(y, A::BlockMap, x::$In, α=true, β=false)
+        require_one_based_indexing(y, x)
+        return _blockmul!(y, A, x, α, β)
     end
-
     for (MT, transform) in ((:TransposeMap, :transpose), (:AdjointMap, :adjoint))
-        @eval begin
-            MapType = $MT{<:Any, <:BlockMap}
-            function _unsafe_mul!(y, wrapA::MapType, x::$In)
-                require_one_based_indexing(y, x)
-                return _transblockmul!(y, wrapA.lmap, x, true, false, $transform)
-            end
-            function _unsafe_mul!(y, wrapA::MapType, x::$In, α, β)
-                require_one_based_indexing(y, x)
-                return _transblockmul!(y, wrapA.lmap, x, α, β, $transform)
-            end
-        end
-    end
-end
-
-############
-# multiplication with a scalar
-############
-
-function _unsafe_mul!(Y, A::BlockMap, s::Number, α=true, β=false)
-    require_one_based_indexing(Y, s)
-    return _blockmul!(Y, A, s, α, β)
-end
-for (MT, transform) in ((:TransposeMap, :transpose), (:AdjointMap, :adjoint))
-    @eval begin
-        function _unsafe_mul!(Y, wrapA::$MT{<:Any, <:BlockMap}, s::Number, α=true, β=false)
-            require_one_based_indexing(Y)
-            return _transblockmul!(Y, wrapA.lmap, s, α, β, $transform)
+        @eval function _unsafe_mul!(y, wrapA::$MT{<:Any, <:BlockMap}, x::$In, α=true, β=false)
+            require_one_based_indexing(y, x)
+            return _transblockmul!(y, wrapA.lmap, x, α, β, $transform)
         end
     end
 end
@@ -540,49 +408,22 @@ Base.:(==)(A::BlockDiagonalMap, B::BlockDiagonalMap) =
     (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 for In in (AbstractVector, AbstractMatrix, Number)
-    @eval begin
-        function _unsafe_mul!(y, A::BlockDiagonalMap, x::$In)
-            require_one_based_indexing(y, x)
-            return _blockscaling!(y, A, x)
-        end
-        function _unsafe_mul!(y, A::BlockDiagonalMap, x::$In, α, β)
-            require_one_based_indexing(y, x)
-            return _blockscaling!(y, A, x, α, β)
-        end
+    @eval function _unsafe_mul!(y, A::BlockDiagonalMap, x::$In, α=true, β=false)
+        require_one_based_indexing(y, x)
+        return _blockscaling!(y, A, x, α, β)
     end
 end
 
-function _blockscaling!(y, A, x::Number)
-    maps, yinds, xinds = A.maps, A.rowranges, A.colranges
-    fill!(y, zero(eltype(y)))
-    # TODO: think about multi-threading here
-    @inbounds for (yind, map, xind) in zip(yinds, maps, xinds)
-        _unsafe_mul!(view(y, yind, xind), map, x)
-    end
-    return y
-end
+# TODO: think about multi-threading here
 function _blockscaling!(y, A, x::Number, α, β)
-    maps, yinds, xinds = A.maps, A.rowranges, A.colranges
-    LinearAlgebra._rmul_or_fill!(y, β)
-    # TODO: think about multi-threading here
-    @inbounds for (yind, map, xind) in zip(yinds, maps, xinds)
-        _unsafe_mul!(view(y, yind, xind), map, x, α, true)
-    end
-    return y
-end
-
-function _blockscaling!(y, A, x)
-    maps, yinds, xinds = A.maps, A.rowranges, A.colranges
-    # TODO: think about multi-threading here
-    @inbounds for (yind, map, xind) in zip(yinds, maps, xinds)
-        _unsafe_mul!(selectdim(y, 1, yind), map, selectdim(x, 1, xind))
+    LinearAlgebra._rmul_or_fill!(y, β) # includes off-diagonal blocks
+    for (yind, map, xind) in zip(A.rowranges, A.maps, A.colranges)
+        _unsafe_mul!(view(y, yind, xind), map, x, α, !iszero(β))
     end
     return y
 end
 function _blockscaling!(y, A, x, α, β)
-    maps, yinds, xinds = A.maps, A.rowranges, A.colranges
-    # TODO: think about multi-threading here
-    @inbounds for (yind, map, xind) in zip(yinds, maps, xinds)
+    for (yind, map, xind) in zip(A.rowranges, A.maps, A.colranges)
         _unsafe_mul!(selectdim(y, 1, yind), map, selectdim(x, 1, xind), α, β)
     end
     return y
