@@ -27,6 +27,7 @@ using LinearMaps: LinearMapVector, LinearMapTuple
     @test mul!(zero([v v]), FCM, [v v]) == [F*v F*v]
     @test @inferred (F * F) * v == @inferred F * (F * v)
     @test @inferred (F * A) * v == @inferred F * (A * v)
+    @test LinearMaps._compositemul!(zero(F * A * v), F * A, v, zero(A*v)) ≈ (F * A) * v
     @test @inferred (A * F) * v == @inferred A * (F * v)
     @test @inferred A * (F * F) * v == @inferred A * (F * (F * v))
     F2 = F*F
@@ -275,4 +276,32 @@ end
         end
         @test P.maps[1] === G && P.maps[2] === F
     end
+end
+
+@testset "multiplication with preallocated intermediate storage" begin
+    A, B, C, D = rand(4, 6), rand(6, 3), rand(3, 5), rand(5, 5)
+    F = LinearMap{Float64}((y, x) -> mul!(y, C, x), (y, x) -> mul!(y, C', x), 3, 5; ismutating=true)
+    G = LinearMap{Float64}(x -> C * x, x -> C' * x, 3, 5)
+    alloc(args...) = @allocated LinearMaps._compositemul!(args...)
+    for (L, M) in ((LinearMap(A) * B, A * B), (LinearMap(A) * B * F, A * B * C),
+                   (LinearMap(A) * B * F * D, A * B * C * D), (LinearMap(A) * B * G * D, A * B * C * D)),
+            K in (L, LinearMaps.CompositeMap{Float64}(LinearMap{Float64}[L.maps...])),
+            sz in ((), (2,))
+        x, y = rand(size(M, 2), sz...), zeros(4, sz...)
+        x0 = copy(x)
+        # larger than or as large as needed
+        for n in (6, 8)
+            source, dest = fill(NaN, n, sz...), fill(NaN, n, sz...)
+            @test LinearMaps._compositemul!(y, K, x, source, dest) === y
+            @test y ≈ M * x0
+            @test x == x0
+            @test LinearMaps._compositemul!(y, K, x, source) ≈ M * x0
+            if isempty(sz) && L === K && !any(==(G), L.maps)
+                alloc(y, K, x, source, dest)
+                @test alloc(y, K, x, source, dest) == 0
+            end
+        end
+        @test LinearMaps._compositemul!(y, K, x) ≈ M * x0
+    end
+    @test_throws BoundsError LinearMaps._compositemul!(zeros(4), LinearMap(A) * B, rand(3), zeros(5))
 end

@@ -187,12 +187,26 @@ function Base.:(*)(A::CompositeMap, x::AbstractVector)
         invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
 end
 
-# apply all but the last map out-of-place, because maps may return their argument or some
-# internal workspace, which must not be overwritten, and may have different eltypes
-_apply_front(A::CompositeMap, x) =
-    foldl((z, L) -> convert(AbstractArray, L * z), _front(A.maps), init=x)
+_unsafe_mul!(y, A::CompositeMap, x::AbstractVector) = _compositemul!(y, A, x)
+_unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix) = _compositemul!(y, A, x)
 
-_unsafe_mul!(y, A::CompositeMap, x::AbstractVector) =
-    _unsafe_mul!(y, last(A.maps), _apply_front(A, x))
-_unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix) =
-    _unsafe_mul!(y, last(A.maps), _apply_front(A, x))
+# Compute y = A * x, storing intermediate results alternately in `source` and `dest`, if
+# provided. These must have at least as many rows as the respective intermediate results, and
+# as many columns as `x`. Otherwise, apply the maps out-of-place. The arrays returned by maps
+# are not reused, because these may be their argument or some internal workspace.
+_compositemul!(y, A::CompositeMap, x, source = nothing, dest = nothing) =
+    __compositemul!(y, A.maps, x, source, dest)
+
+__compositemul!(y, maps::Tuple{LinearMap}, x, source, dest) = _unsafe_mul!(y, first(maps), x)
+function __compositemul!(y, maps::LinearMapTupleOrVector, x, source, dest)
+    length(maps) == 1 && return _unsafe_mul!(y, first(maps), x)
+    z = _intermediate(source, first(maps), x)
+    return __compositemul!(y, _tail(maps), z, dest, source)
+end
+
+_intermediate(::Nothing, A, x) = convert(AbstractArray, A * x)
+function _intermediate(workspace, A, x)
+    z = view(workspace, 1:size(A, 1), axes(x)[2:end]...)
+    _unsafe_mul!(z, A, x)
+    return z
+end
