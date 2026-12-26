@@ -162,6 +162,8 @@ end
     isone(α) ? (y .+= z) : axpy!(α, z, y)
     return y
 end
+# out-of-place maps are applied to matrices columnwise
+@inline muladd!(::TwoArg, y, A, x::AbstractMatrix, α, _) = _unsafe_mul!(y, A, x, α, true)
 @inline function muladd!(::TwoArg, y, A, x, α, _)
     z = convert(AbstractArray, A * x)
     isone(α) ? (y .+= z) : axpy!(α, z, y)

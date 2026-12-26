@@ -191,3 +191,21 @@ end
         @test length(LC.maps) == 2
     end
 end
+
+@testset "sums of out-of-place maps don't allocate intermediate matrices" begin
+    n, k = 100, 10
+    A = rand(n, n)
+    L, F = LinearMap(A), LinearMap{Float64}(cumsum, n; ismutating=false)
+    X, Y = rand(n, k), rand(n, k)
+    M = A + Matrix(F)
+    alloc(Y, L, X, αβ...) = @allocated mul!(Y, L, X, αβ...)
+    for LC in (L + F, F + L)
+        @test mul!(copy(Y), LC, X) ≈ M * X
+        @test mul!(copy(Y), LC, X, 2.0, 3.0) ≈ 2 * (M * X) + 3Y
+        for αβ in ((), (2.0, 3.0))
+            alloc(Y, LC, X, αβ...)
+            # one vector per column
+            @test alloc(Y, LC, X, αβ...) < 2 * sizeof(Y)
+        end
+    end
+end
