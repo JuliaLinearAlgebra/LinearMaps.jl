@@ -134,7 +134,7 @@ using LinearMaps: LinearMapVector, LinearMapTuple
     w1 = im.*ones(ComplexF64, prod(sizes[1]))
     for i = N:-1:1
         v2 = prod(Lf[i:N]) * ones(prod(sizes[1]))
-        i < N && (y2 = LinearMaps._compositemul!(zero(v2), prod(Lf[i:N]), ones(prod(sizes[1]))))
+        i < N && (y2 = mul!(zero(v2), prod(Lf[i:N]), ones(prod(sizes[1]))))
         u2 = transpose(LinearMap(prod(Lt[N:-1:i]))) * ones(prod(sizes[1]))
         w2 = adjoint(LinearMap(prod(Lc[N:-1:i]))) * ones(prod(sizes[1]))
 
@@ -222,6 +222,38 @@ y = deepcopy(ya)
     end
 end
 
+@testset "products do not reuse arrays returned by their maps" begin
+    x = [1.0, 2.0, 3.0]
+    L = LowerTriangular(ones(3, 3))
+    A, B, C = rand(3, 3), rand(3, 5), rand(5, 3)
+    Z = rand(ComplexF64, 3, 3)
+    workspace = zeros(3)
+    CS! = LinearMap{Float64}(cumsum!, 3; ismutating=true)
+    Id = LinearMap{Float64}(identity, 3) # returns its argument
+    W = LinearMap{Float64}(x -> (workspace .= 2 .* x; workspace), 3) # returns its workspace
+    LA, LB, LC, LZ = map(LinearMap, (A, B, C, Z))
+    for (maps, M) in (((CS!, LA, LA, Id), L * A * A),
+                      ((CS!, LB, LC, LA, Id), L * B * C * A),
+                      ((CS!, LA, Id, LA), L * A * A),
+                      ((CS!, LA, LA, Id, Id), L * A * A),
+                      ((CS!, LB, LC, LA, W), 2 * L * B * C * A),
+                      ((LA, LZ, LA, LA), A * Z * A * A)), # different eltypes
+            P in (prod(maps), prod(LinearMap[maps...]))
+        for _ in 1:2 # repeated application
+            @test P * x ≈ M * [1, 2, 3]
+            @test x == [1, 2, 3] # input is left untouched
+            @test length(workspace) == 3
+        end
+        X = [x 2x]
+        Y = ones(eltype(P), 3, 2)
+        @test mul!(copy(Y), P, X) ≈ M * X
+        for α in (0, 1, 2), β in (0, 1, 3)
+            @test mul!(copy(Y), P, X, α, β) ≈ M * X * α + Y * β
+        end
+        @test X == [1 2; 2 4; 3 6]
+    end
+end
+
 @testset "vector-backed products do not mutate their maps" begin
     x = [1.0, 2.0, 3.0]
     A = [1.0 2.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
@@ -244,4 +276,32 @@ end
         end
         @test P.maps[1] === G && P.maps[2] === F
     end
+end
+
+@testset "multiplication with preallocated intermediate storage" begin
+    A, B, C, D = rand(4, 6), rand(6, 3), rand(3, 5), rand(5, 5)
+    F = LinearMap{Float64}((y, x) -> mul!(y, C, x), (y, x) -> mul!(y, C', x), 3, 5; ismutating=true)
+    G = LinearMap{Float64}(x -> C * x, x -> C' * x, 3, 5)
+    alloc(args...) = @allocated LinearMaps._compositemul!(args...)
+    for (L, M) in ((LinearMap(A) * B, A * B), (LinearMap(A) * B * F, A * B * C),
+                   (LinearMap(A) * B * F * D, A * B * C * D), (LinearMap(A) * B * G * D, A * B * C * D)),
+            K in (L, LinearMaps.CompositeMap{Float64}(LinearMap{Float64}[L.maps...])),
+            sz in ((), (2,))
+        x, y = rand(size(M, 2), sz...), zeros(4, sz...)
+        x0 = copy(x)
+        # larger than or as large as needed
+        for n in (6, 8)
+            source, dest = fill(NaN, n, sz...), fill(NaN, n, sz...)
+            @test LinearMaps._compositemul!(y, K, x, source, dest) === y
+            @test y ≈ M * x0
+            @test x == x0
+            @test LinearMaps._compositemul!(y, K, x, source) ≈ M * x0
+            if isempty(sz) && L === K && !any(==(G), L.maps)
+                alloc(y, K, x, source, dest)
+                @test alloc(y, K, x, source, dest) == 0
+            end
+        end
+        @test LinearMaps._compositemul!(y, K, x) ≈ M * x0
+    end
+    @test_throws BoundsError LinearMaps._compositemul!(zeros(4), LinearMap(A) * B, rand(3), zeros(5))
 end

@@ -78,34 +78,6 @@ LinearAlgebra.adjoint(A::LinearCombination) =
     LinearCombination{eltype(A)}(map(adjoint, A.maps))
 
 # multiplication with vectors & matrices
-function Base.:(*)(A::LinearCombination, x::AbstractVector)
-    N = length(A.maps)
-    if N == 1
-        return first(A.maps) * x
-    else
-        midmaps = _tail(_front(A.maps))
-        if !isempty(midmaps) && MulStyle(midmaps...) === TwoArg()
-            mapreduce(L -> L * x, Base.add_sum, A.maps)
-        else
-            invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
-        end
-    end
-end
-function Base.:(*)(A::LinearCombination{T,<:Union{Tuple{Vararg{LinearMap{T}}},AbstractVector{<:LinearMap{T}}}},
-                    x::AbstractVector) where {T}
-    N = length(A.maps)
-    if N == 1
-        return first(A.maps) * x
-    else
-        midmaps = _tail(_front(A.maps))
-        if (!isempty(midmaps) && MulStyle(midmaps...) === TwoArg()) || MulStyle(A) === TwoArg()
-            mapreduce(L -> L * x, (x, y) -> x .+= y, A.maps)
-        else
-            invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
-        end
-    end
-end
-
 for In in (AbstractVector, AbstractMatrix)
     @eval begin
         function _unsafe_mul!(y, A::LinearCombination, x::$In)
