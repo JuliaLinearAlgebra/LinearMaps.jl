@@ -370,3 +370,16 @@ end
     @test (@allocated mul!(y, L, x)) < sizeof(y)
     @test mul!(ones(2000), L, x, 2, 3) ≈ 2 .* y .+ 3
 end
+
+@testset "multiplication of blocks with numbers doesn't allocate unneeded matrices" begin
+    n = 50
+    F = LinearMap{Float64}((y, x) -> y .= 2 .* x, n; ismutating=true, issymmetric=true)
+    M = Matrix(F)
+    alloc(Y, L, s) = @allocated mul!(Y, L, s)
+    for (L, LM) in (([F+F F+F], [2M 2M]), ([F+F F+F]', [2M 2M]'))
+        Y = zeros(size(L))
+        @test mul!(Y, L, 3.0) ≈ 3LM
+        # one intermediate matrix per block
+        @test alloc(Y, L, 3.0) < 1.5 * sizeof(Y)
+    end
+end

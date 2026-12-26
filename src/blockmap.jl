@@ -256,7 +256,7 @@ function _blockmul!(y, A, x::Number, α, β)
     mapind = 0
     for (row, yi) in zip(A.rows, yinds), _ in 1:row
         mapind += 1
-        _unsafe_mul!(view(y, yi, xinds[mapind]), maps[mapind], x, α, β)
+        _tilemul!(view(y, yi, xinds[mapind]), maps[mapind], x, α, β)
     end
     return y
 end
@@ -282,6 +282,9 @@ function __blockmul!(y, A, x, α, β, z)
     end
     return y
 end
+# 3-arg multiplication may need less intermediate storage
+_tilemul!(y, A, x::Number, α, β) =
+    iszero(β) ? _unsafe_mul!(y, A, x * α) : _unsafe_mul!(y, A, x, α, β)
 function _tilemul!(y, A, x, α, β, z)
     if MulStyle(A) === ThreeArg() && !iszero(β)
         isone(β) || rmul!(y, β)
@@ -298,7 +301,7 @@ function _transblockmul!(y, A, x::Number, α, β, transform)
     mapind = 0
     for (row, xi) in zip(A.rows, xinds), _ in 1:row
         mapind += 1
-        _unsafe_mul!(view(y, yinds[mapind], xi), transform(maps[mapind]), x, α, β)
+        _tilemul!(view(y, yinds[mapind], xi), transform(maps[mapind]), x, α, β)
     end
     return y
 end
