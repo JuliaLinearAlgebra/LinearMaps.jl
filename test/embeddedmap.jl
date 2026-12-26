@@ -47,12 +47,10 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
         @test (@inferred mul!(copy(Y), t(BL), X, α, β)) ≈ mul!(copy(Y), t(BM), X, α, β)
     end
 
-    if VERSION >= v"1.8"
-        M = rand(3,4)
-        L = LinearMap(M)
-        @test Matrix(reverse(L)) == reverse(M)
-        for dims in (1, 2, (1,), (2,), (1, 2), (2, 1), :)
-            @test Matrix(reverse(L, dims=dims)) == reverse(M, dims=dims)
-        end
+    M = rand(3,4)
+    L = LinearMap(M)
+    @test Matrix(reverse(L)) == reverse(M)
+    for dims in (1, 2, (1,), (2,), (1, 2), (2, 1), :)
+        @test Matrix(reverse(L, dims=dims)) == reverse(M, dims=dims)
     end
 end

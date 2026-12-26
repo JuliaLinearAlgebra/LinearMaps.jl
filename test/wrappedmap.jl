@@ -1,4 +1,5 @@
 using Test, LinearMaps, LinearAlgebra, SparseArrays
+using Quaternions: quat
 
 @testset "wrapped maps" begin
     A = rand(10, 20)
@@ -122,4 +123,84 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
     @test !issymmetric(Qmap)
     @test !ishermitian(Qmap)
     @test !isposdef(Qmap)
+    MQ = Q * Matrix(I, 10, 10)
+    for (L, M) in ((Qmap, MQ), (Qmap', MQ')), x in (rand(10), rand(10, 2)), α in (0, 1, 2), β in (0, 1, 3)
+        y = rand(size(x)...)
+        @test mul!(copy(y), L, x, α, β) ≈ M * x * α + y * β
+    end
+    Y = rand(10, 10)
+    @test mul!(copy(Y), Qmap, 2) ≈ 2MQ
+    @test mul!(copy(Y), Qmap', 2) ≈ 2MQ'
+    @test mul!(copy(Y), Qmap, 2, 3, 4) ≈ 6MQ + 4Y
+    @test Matrix(2Qmap) ≈ 2MQ
+    @test (2Qmap) * ones(10) ≈ 2MQ * ones(10)
+end
+
+@testset "wrapped AbstractQs" begin
+    for T in (Float64, ComplexF64), F in (qr(rand(T, 5, 3)), qr(rand(T, 5, 5)), hessenberg(rand(T, 5, 5)))
+        L = LinearMap(F.Q)
+        M = F.Q * Matrix{T}(I, 5, 5)
+        x, X, Z = rand(T, 5), rand(T, 5, 2), rand(T, 2, 5)
+        @test size(Matrix(L)) == size(L) == (5, 5)
+        @test Matrix(L) ≈ convert(Matrix, L) ≈ M
+        for transform in (identity, adjoint, transpose, transpose ∘ adjoint)
+            tL, tM = transform(L), transform(M)
+            @test Matrix(tL) ≈ tM
+            @test tL * x ≈ tM * x
+            @test mul!(copy(X), tL, X) ≈ tM * X
+            @test mul!(copy(x), tL, x, 2, 3) ≈ 2tM * x + 3x
+            @test mul!(copy(X), tL, X, 2, 3) ≈ 2tM * X + 3X
+            @test mul!(copy(M), tL, 2) ≈ 2tM
+            @test mul!(copy(M), tL, 2, 3, 4) ≈ 6tM + 4M
+            @test transpose(x) * tL ≈ transpose(x) * tM
+            @test mul!(copy(Z), Z, tL) ≈ Z * tM
+            @test mul!(copy(Z), Z, tL, 2, 3) ≈ 2Z * tM + 3Z
+        end
+        @test mul!(copy(Z), Z, transpose(L), 2, 0) ≈ 2Z * transpose(M)
+        @test mul!(copy(Z), Z, L * LinearMap(M)) ≈ Z * M * M
+        @test Matrix(L * L) ≈ M * M
+        @test transpose(transpose(L)) == L
+    end
+end
+
+@testset "wrapped linear maps" begin
+    A = rand(ComplexF64, 4, 4)
+    L = LinearMap(A)
+    W = LinearMap(L)
+    @test LinearMaps.MulStyle(W) === LinearMaps.FiveArg()
+    F, F! = LinearMap(cumsum, 4), LinearMap(cumsum!, 4)
+    @test LinearMaps.MulStyle(LinearMap(F)) === LinearMaps.TwoArg()
+    @test LinearMaps.MulStyle(LinearMap(F!)) === LinearMaps.ThreeArg()
+    @test LinearMap(F) * ones(4) == LinearMap(F!) * ones(4) == 1:4
+    @test W == LinearMap(LinearMap(copy(A)))
+    @test W != LinearMap(L; isposdef=true)
+    for transform in (identity, adjoint, transpose)
+        Y = rand(ComplexF64, 4, 4)
+        @test mul!(copy(Y), transform(W), 2) ≈ 2transform(A)
+        @test mul!(copy(Y), transform(W), 2, 3, 4) ≈ 6transform(A) + 4Y
+    end
+    S, x, y = W + W', rand(ComplexF64, 4), zeros(ComplexF64, 4)
+    mul!(y, S, x)
+    @test y ≈ (A + A') * x
+    @test (@allocated mul!(y, S, x)) == 0
+end
+
+@testset "axes and conversion of wrapped vectors" begin
+    v = rand(4)
+    V = LinearMap(v)
+    @test axes(V) == (1:4, 1:1)
+    @test convert(AbstractMatrix, V) == Matrix(V) == reshape(v, 4, 1)
+    @test Matrix(2LinearMap(V)) ≈ 2reshape(v, 4, 1)
+end
+
+@testset "default properties" begin
+    A = rand(3, 3)
+    @test ishermitian(LinearMap(A + A'; issymmetric=true))
+    @test !ishermitian(LinearMap(complex(A + A'); issymmetric=true))
+    @test !ishermitian(LinearMap(A + A'; issymmetric=true, ishermitian=false))
+    @test isposdef(LinearMap(Diagonal([1, 2])))
+    @test !isposdef(LinearMap(Diagonal([1, -2])))
+    q = quat(1.0, 2.0, 3.0, 4.0)
+    @test !isposdef(LinearMap(Diagonal([q])))
+    @test !isposdef(LinearMap([q]))
 end
