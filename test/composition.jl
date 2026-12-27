@@ -278,19 +278,20 @@ end
     end
 end
 
-@testset "intermediate matrices in products of function maps" begin
-    n, k = 100, 10
-    A = rand(n, n)
-    F = LinearMap{Float64}((y, x) -> mul!(y, A, x), (y, x) -> mul!(y, A', x), n; ismutating=true)
+@testset "number of intermediate matrices in products" begin
+    n, k = 1000, 2
+    F = LinearMap{Float64}(cumsum!, n; ismutating=true)
+    D = LinearMap(Diagonal(rand(n)))
     X, Y = rand(n, k), rand(n, k)
-    alloc(Y, L, X, αβ...) = @allocated mul!(Y, L, X, αβ...)
-    for (L, M) in ((F * F, A * A), (LinearMap(A) * F, A * A), (F * F * F, A * A * A))
-        @test mul!(copy(Y), L, X) ≈ M * X
-        @test mul!(copy(Y), L, X, 2.0, 0.0) ≈ 2 * (M * X)
-        for αβ in ((), (2.0, 0.0))
-            alloc(Y, L, X, αβ...)
-            # one intermediate matrix for all but the last map
-            @test alloc(Y, L, X, αβ...) < (length(L.maps) - 0.4) * sizeof(Y)
+    # the overhead per column is much smaller than a column
+    nmatrices(Y, L, X, αβ...) = (@allocated mul!(Y, L, X, αβ...)) ÷ sizeof(Y)
+    for L in (F * F, D * F, F * D, F * F * F, D * F * D)
+        N = length(L.maps)
+        for αβ in ((), (2.0, 0.0), (2.0, 3.0))
+            nmatrices(Y, L, X, αβ...)
+            # one for each map but the last one, unless that needs storage for adding to Y
+            needs_storage = αβ == (2.0, 3.0) && last(L.maps) === F
+            @test nmatrices(Y, L, X, αβ...) == N - 1 + needs_storage
         end
     end
 end
