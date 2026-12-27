@@ -229,6 +229,8 @@ function _unsafe_mul!(y, L::KroneckerMap{<:Any,<:Tuple{VectorMap,VectorMap}}, x:
     rmul!(y, first(x))
     return y
 end
+_unsafe_mul!(Y, L::KroneckerMap{<:Any,<:Tuple{VectorMap,Union{VectorMap,AdjOrTransVectorMap}}}, X::AbstractMatrix) =
+    _generic_map_mul!(Y, L, X)
 function _unsafe_mul!(y, L::KroneckerMap, x::AbstractVector)
     require_one_based_indexing(y)
     length(L.maps) == 1 && return _unsafe_mul!(y, first(L.maps), x)

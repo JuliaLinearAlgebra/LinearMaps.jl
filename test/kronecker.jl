@@ -262,3 +262,15 @@ end
         @test iszero(Z[end, :]) && iszero(Z[:, [1, 6]])
     end
 end
+
+@testset "products of vectors don't need intermediate storage" begin
+    a, b = rand(20), rand(30)
+    alloc(Y, L, X) = @allocated mul!(Y, L, X)
+    for (L, M, X) in ((kron(LinearMap(a), LinearMap(b)), kron(a, b), rand(1, 4)),
+                      (kron(LinearMap(a), LinearMap(b')), a * b', rand(30, 4)))
+        Y = zeros(size(L, 1), 4)
+        @test mul!(Y, L, X) ≈ M * X
+        alloc(Y, L, X)
+        @test alloc(Y, L, X) <= 64
+    end
+end
