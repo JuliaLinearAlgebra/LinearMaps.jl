@@ -17,7 +17,7 @@ using Test, LinearMaps, LinearAlgebra
     MyFT = @inferred LinearMap{ComplexF64}(myft, N) / sqrt(N)
     U = Matrix(MyFT) # will be a unitary matrix
     @test @inferred U'U ≈ Matrix{eltype(U)}(I, N, N)
-    @test occursin("$N×$N FunctionMap{$(eltype(MyFT)),false}", sprint((t, s) -> show(t, "text/plain", s), MyFT))
+    @test occursin("$N×$N $FunctionMap{$(eltype(MyFT)),false}", sprint((t, s) -> show(t, "text/plain", s), MyFT))
 
     CS = LinearMap(cumsum, 2)
     @test size(CS) == (2, 2)
@@ -34,7 +34,7 @@ using Test, LinearMaps, LinearAlgebra
     @test *(CS, v) == cv
     @test_throws ErrorException CS' * v
     CS = LinearMap(cumsum, x -> reverse(cumsum(reverse(x))), 10; ismutating=false)
-    @test occursin("10×10 FunctionMap{Float64,false}", sprint((t, s) -> show(t, "text/plain", s), CS))
+    @test occursin("10×10 $FunctionMap{Float64,false}", sprint((t, s) -> show(t, "text/plain", s), CS))
     cv = cumsum(v)
     @test @inferred CS * v == cv
     @test @inferred *(CS, v) == cv

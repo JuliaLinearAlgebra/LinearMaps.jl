@@ -20,7 +20,7 @@ Base.mapreduce(::typeof(identity), ::typeof(Base.mul_prod), maps::NonEmptyLinear
 Base.mapreduce(::typeof(identity), ::typeof(Base.mul_prod), maps::AbstractVector{<:LinearMap{T}}) where {T} =
     CompositeMap{T}(reverse(maps))
 
-MulStyle(A::CompositeMap) = MulStyle(A.maps...) === TwoArg() ? TwoArg() : ThreeArg()
+MulStyle(A::CompositeMap) = _mulstyle(A.maps) === TwoArg() ? TwoArg() : ThreeArg()
 
 # basic methods
 Base.size(A::CompositeMap) = (size(last(A.maps), 1), size(first(A.maps), 2))
@@ -157,6 +157,19 @@ end
 Base.:(*)(A₁::ScaledMap, A₂::CompositeMap) = A₁.λ * (A₁.lmap * A₂)
 Base.:(*)(A₁::CompositeMap, A₂::ScaledMap) = (A₁ * A₂.lmap) * A₂.λ
 
+# composition with scaling maps (commutative case), avoids intermediate vectors
+const CommutativeScalingMap = UniformScalingMap{<:RealOrComplex}
+Base.:(*)(J::CommutativeScalingMap, A::LinearMap{<:RealOrComplex}) = (check_dim_mul(J, A); J.λ * A)
+Base.:(*)(A::LinearMap{<:RealOrComplex}, J::CommutativeScalingMap) = (check_dim_mul(A, J); A * J.λ)
+# needed for disambiguation
+for Typ in (ScaledMap, CompositeMap{<:RealOrComplex})
+    @eval begin
+        Base.:(*)(J::CommutativeScalingMap, A::$Typ) = (check_dim_mul(J, A); J.λ * A)
+        Base.:(*)(A::$Typ, J::CommutativeScalingMap) = (check_dim_mul(A, J); A * J.λ)
+    end
+end
+Base.:(*)(J::CommutativeScalingMap, K::CommutativeScalingMap) = (check_dim_mul(J, K); J.λ * K)
+
 # special transposition behavior
 LinearAlgebra.transpose(A::CompositeMap{T}) where {T} =
     CompositeMap{T}(map(transpose, reverse(A.maps)))
@@ -165,7 +178,7 @@ LinearAlgebra.adjoint(A::CompositeMap{T}) where {T} =
 
 # comparison of CompositeMap objects
 Base.:(==)(A::CompositeMap, B::CompositeMap) =
-    (eltype(A) == eltype(B) && all(A.maps .== B.maps))
+    (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 # multiplication with vectors/matrices
 function Base.:(*)(A::CompositeMap, x::AbstractVector)

@@ -158,7 +158,7 @@ end
 LinearAlgebra.transpose(A::KroneckerMap) = KroneckerMap{eltype(A)}(map(transpose, A.maps))
 
 Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
-    (eltype(A) == eltype(B) && all(A.maps .== B.maps))
+    (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 #################
 # multiplication helper functions
@@ -436,7 +436,7 @@ LinearAlgebra.transpose(A::KroneckerSumMap) =
     KroneckerSumMap{eltype(A)}(map(transpose, A.maps))
 
 Base.:(==)(A::KroneckerSumMap, B::KroneckerSumMap) =
-    (eltype(A) == eltype(B) && all(A.maps .== B.maps))
+    (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 function _unsafe_mul!(y, L::KroneckerSumMap, x::AbstractVector)
     A, B = L.maps

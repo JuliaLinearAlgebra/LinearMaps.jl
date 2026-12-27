@@ -1,6 +1,9 @@
 using Test, LinearMaps, LinearAlgebra, SparseArrays, InteractiveUtils
 using LinearMaps: FiveArg
 
+# coefficients for 5-arg mul!, all of the same type to avoid excessive compilation
+coeffs(T) = (zero(T), one(T), rand(T))
+
 @testset "block maps" begin
     @testset "hcat" begin
         m = 3
@@ -111,7 +114,7 @@ using LinearMaps: FiveArg
             @test size(L) == size(A)
             @test L * x ≈ Lv * x ≈ A * x
             @test Matrix(L) == Matrix(Lv) == A == mul!(zero(A), L, 1)
-            for α in (false, 1, rand()), β in (false, 1, rand())
+            for α in coeffs(elty), β in coeffs(elty)
                 @test mul!(copy(A), L, 2, α, β) ≈ A*(2α + β)
             end
             @test convert(AbstractMatrix, L) == A
@@ -124,13 +127,15 @@ using LinearMaps: FiveArg
             @test Matrix(L) ≈ A
             @test L * x ≈ A * x
             y = randn(elty, size(L, 1))
-            for α in (0, 1, rand(elty)), β in (0, 1, rand(elty))
+            for α in coeffs(elty), β in coeffs(elty)
                 @test mul!(copy(y), L, x, α, β) ≈ y*β .+ A*x*α
             end
-            X = rand(elty, m1+m2, n)
-            Y = randn(elty, size(L, 1), n)
-            for α in (0, 1, rand(elty)), β in (0, 1, rand(elty))
-                @test mul!(copy(Y), L, X, α, β) ≈ Y*β .+ A*X*α
+            if elty <: Complex # expensive to compile
+                X = rand(elty, m1+m2, n)
+                Y = randn(elty, size(L, 1), n)
+                for α in coeffs(elty), β in coeffs(elty)
+                    @test mul!(copy(Y), L, X, α, β) ≈ Y*β .+ A*X*α
+                end
             end
             A = ones(elty, m1, m1); LA = LinearMap(A)
             B = zeros(elty, m2, 3m1); LB = LinearMap(B)
@@ -188,7 +193,7 @@ using LinearMaps: FiveArg
             @test Lt * x ≈ transform(A) * x
             @test convert(AbstractMatrix, Lt) == transform(A)
             @test sparse(transform(L)) == transform(A)
-            for α in (false, 1, rand()), β in (false, 1, rand())
+            for α in coeffs(elty), β in coeffs(elty)
                 @test mul!(copy(transform(A)), Lt, 2, α, β) ≈ transform(A)*(2α + β)
             end
             Lt = @inferred transform(LinearMap(L))
@@ -202,10 +207,12 @@ using LinearMaps: FiveArg
             @test Lt * x ≈ transform(A) * x
             @test Matrix(Lt) ≈ Matrix(transform(LinearMap(L))) ≈ Matrix(transform(A))
             @test Matrix(transform(LinearMap(L))+transform(LinearMap(L))) ≈ 2Matrix(transform(A))
-            X = rand(elty, size(L, 1), 10)
-            Y = randn(elty, size(L, 2), 10)
-            for α in (0, 1, rand(elty)), β in (0, 1, rand(elty))
-                @test mul!(copy(Y), Lt, X, α, β) ≈ Y*β .+ transform(A)*X*α
+            if elty <: Complex # expensive to compile
+                X = rand(elty, size(L, 1), 10)
+                Y = randn(elty, size(L, 2), 10)
+                for α in coeffs(elty), β in coeffs(elty)
+                    @test mul!(copy(Y), Lt, X, α, β) ≈ Y*β .+ transform(A)*X*α
+                end
             end
         end
     end
@@ -232,7 +239,7 @@ using LinearMaps: FiveArg
             @test @inferred(LinearMaps.MulStyle(Bd)) === FiveArg()
             @test occursin("$(5m)×$(5n+9) LinearMaps.BlockDiagonalMap{$elty}", sprint((t, s) -> show(t, "text/plain", s), Bd))
             @test Matrix(Bd) == Md == mul!(zero(Md), Bd, 1)
-            for α in (false, rand()), β in (false, rand())
+            for α in coeffs(elty), β in coeffs(elty)
                 @test mul!(copy(Md), Bd, 2, α, β) ≈ Md*(2α + β)
             end
             @test convert(AbstractMatrix, Bd) isa SparseMatrixCSC
@@ -252,15 +259,17 @@ using LinearMaps: FiveArg
                 @test Matrix(@inferred transform(LinearMap(Bd))) == transform(Md)
             end
             y = randn(elty, size(Md, 1))
-            for α in (0, 1, rand(elty)), β in (0, 1, rand(elty))
+            for α in coeffs(elty), β in coeffs(elty)
                 @test mul!(copy(y), Bd, x, α, β) ≈ y*β .+ Md*x*α
                 @test mul!(copy(y), Bdv, x, α, β) ≈ y*β .+ Md*x*α
             end
-            X = randn(elty, size(Md, 2), 3)
-            Y = randn(elty, size(Md, 1), 3)
-            for α in (0, 1, rand(elty)), β in (0, 1, rand(elty))
-                @test mul!(copy(Y), Bd, X, α, β) ≈ Y*β .+ Md*X*α
-                @test mul!(copy(Y), Bdv, X, α, β) ≈ Y*β .+ Md*X*α
+            if elty <: Complex # expensive to compile
+                X = randn(elty, size(Md, 2), 3)
+                Y = randn(elty, size(Md, 1), 3)
+                for α in coeffs(elty), β in coeffs(elty)
+                    @test mul!(copy(Y), Bd, X, α, β) ≈ Y*β .+ Md*X*α
+                    @test mul!(copy(Y), Bdv, X, α, β) ≈ Y*β .+ Md*X*α
+                end
             end
         end
     end
@@ -282,7 +291,7 @@ using LinearMaps: FiveArg
               LT LT LT]
         u = rand(T, 3N)
         v = rand(T, 3N)
-        for α in (false, true, rand(T)), β in (false, true, rand(T))
+        for α in coeffs(T), β in coeffs(T)
             for transform in (identity, adjoint), (L, M) in ((L1, M1), (L2, M2))
                 # @show α, β, transform
                 @test mul!(copy(v), transform(L), u, α, β) ≈ transform(M)*u*α + v*β

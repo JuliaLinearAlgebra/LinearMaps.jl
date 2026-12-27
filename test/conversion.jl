@@ -68,4 +68,11 @@ using Quaternions: Quaternion
     @test J isa LinearMap{Bool}
     @test sparse(J) == Matrix{Bool}(I, 10, 10)
     @test nnz(sparse(J)) == 10
+
+    # scaled maps preserve the structure of the wrapped matrix
+    for M in (sparse(B), Diagonal(rand(10)), Symmetric(rand(10, 10)))
+        C = convert(AbstractMatrix, 2LinearMap(M))
+        @test C == 2M
+        @test typeof(C) == typeof(2M)
+    end
 end

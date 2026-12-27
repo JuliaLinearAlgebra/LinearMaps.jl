@@ -36,24 +36,21 @@ julia> A \\ b
 ```
 """
 function InverseMap(A::F; solver::S=LinearAlgebra.ldiv!) where {F, S}
-    T = eltype(A)
+    T = Base.promote_op(\, eltype(A), eltype(A))
     InverseMap{T,F,S}(A, solver)
 end
 
-Base.size(imap::InverseMap) = size(imap.A)
+Base.size(imap::InverseMap) = reverse(size(imap.A))
 Base.transpose(imap::InverseMap) = InverseMap(transpose(imap.A); solver=imap.ldiv!)
+# transposes of real factorizations are not supported by all solvers
+Base.transpose(imap::InverseMap{<:Real,<:Factorization}) = adjoint(imap)
 Base.adjoint(imap::InverseMap) = InverseMap(adjoint(imap.A); solver=imap.ldiv!)
 
-LinearAlgebra.issymmetric(imap::InverseMap) = issymmetric(imap.A)
-LinearAlgebra.ishermitian(imap::InverseMap) = ishermitian(imap.A)
-LinearAlgebra.isposdef(imap::InverseMap) = isposdef(imap.A)
+# not all factorizations support these checks
+for f in (:issymmetric, :ishermitian, :isposdef)
+    @eval LinearAlgebra.$f(imap::InverseMap) = applicable($f, imap.A) && $f(imap.A)
+end
 
 # Two separate methods to deal with method ambiguities
-function _unsafe_mul!(y, imap::InverseMap, x::AbstractVector)
-    imap.ldiv!(y, imap.A, x)
-    return y
-end
-function _unsafe_mul!(y, imap::InverseMap, x::AbstractMatrix)
-    imap.ldiv!(y, imap.A, x)
-    return y
-end
+_unsafe_mul!(y, imap::InverseMap, x::AbstractVector) = (imap.ldiv!(y, imap.A, x); y)
+_unsafe_mul!(y, imap::InverseMap, x::AbstractMatrix) = (imap.ldiv!(y, imap.A, x); y)
