@@ -277,3 +277,20 @@ end
         end
     end
 end
+
+@testset "intermediate matrices in products of function maps" begin
+    n, k = 100, 10
+    A = rand(n, n)
+    F = LinearMap{Float64}((y, x) -> mul!(y, A, x), (y, x) -> mul!(y, A', x), n; ismutating=true)
+    X, Y = rand(n, k), rand(n, k)
+    alloc(Y, L, X, αβ...) = @allocated mul!(Y, L, X, αβ...)
+    for (L, M) in ((F * F, A * A), (LinearMap(A) * F, A * A), (F * F * F, A * A * A))
+        @test mul!(copy(Y), L, X) ≈ M * X
+        @test mul!(copy(Y), L, X, 2.0, 0.0) ≈ 2 * (M * X)
+        for αβ in ((), (2.0, 0.0))
+            alloc(Y, L, X, αβ...)
+            # one intermediate matrix for all but the last map
+            @test alloc(Y, L, X, αβ...) < (length(L.maps) - 0.4) * sizeof(Y)
+        end
+    end
+end

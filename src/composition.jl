@@ -146,9 +146,15 @@ Base.:(==)(A::CompositeMap, B::CompositeMap) =
     (eltype(A) == eltype(B) && _equalmaps(A.maps, B.maps))
 
 # multiplication with vectors/matrices
+# intermediate results
+_apply(A::LinearMap, x) = convert(AbstractArray, A * x)
+_apply(A::Union{WrappedMap,UniformScalingMap}, x::AbstractMatrix) = convert(AbstractArray, A * x)
+_apply(A::LinearMap, x::AbstractMatrix) =
+    _unsafe_mul!(Matrix{promote_type(eltype(A), eltype(x))}(undef, size(A, 1), size(x, 2)), A, x)
+
 function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix, α, β)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
-    z = foldl((z, L) -> convert(AbstractArray, L * z), _front(A.maps), init=x)
+    z = foldl((z, L) -> _apply(L, z), _front(A.maps), init=x)
     return _unsafe_mul!(y, last(A.maps), z, α, β)
 end
 
@@ -174,7 +180,7 @@ function _compositemul!(y, A::CompositeMap{<:Any,<:Tuple{LinearMap,LinearMap}}, 
                         source = nothing,
                         dest = nothing)
     if isnothing(source)
-        z = convert(AbstractArray, A.maps[1] * x)
+        z = _apply(A.maps[1], x)
         _unsafe_mul!(y, A.maps[2], z)
         return y
     else
@@ -204,11 +210,11 @@ function _compositemulN!(y, A::CompositeMap, x,
     N = length(A.maps) # ≥ 3
     n = n0 = firstindex(A.maps)
     source = isnothing(src) ?
-        convert(AbstractArray, A.maps[n] * x) :
+        _apply(A.maps[n], x) :
         _unsafe_mul!(src, A.maps[n], x)
     n += 1
     dest = isnothing(dst) ?
-        convert(AbstractArray, A.maps[n] * source) :
+        _apply(A.maps[n], source) :
         _unsafe_mul!(dst, A.maps[n], source)
     dest, source = source, dest # alternate dest and source
     for n in (n0+2):N-1
