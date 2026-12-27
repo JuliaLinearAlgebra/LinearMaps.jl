@@ -35,7 +35,13 @@ julia> A=LinearMap([1.0 2.0; 3.0 4.0]); x=[1.0, 1.0]; transpose(x)*A
  4.0  6.0
 ```
 """
-Base.:(*)(y::LinearAlgebra.TransposeAbsVec, A::LinearMap) = transpose(transpose(A) * transpose(y))
+Base.:(*)(y::LinearAlgebra.TransposeAbsVec, A::LinearMap) =
+    _iscommutative(y, A) ?
+        transpose(transpose(A) * transpose(y)) :
+        transpose(conj!(A' * conj(transpose(y))))
+
+# transpose(Y * A) == transpose(A) * transpose(Y) requires commutative multiplication
+_iscommutative(Y, A) = eltype(Y) <: RealOrComplex && eltype(A) <: RealOrComplex
 
 # multiplication with vector/matrix
 
@@ -68,7 +74,11 @@ function _unsafe_mul!(X, Y::AbstractMatrix, A::LinearMap)
     return X
 end
 function _unsafe_mul!(X, Y::TransposeAbsVecOrMat, A::LinearMap)
-    _unsafe_mul!(transpose(X), transpose(A), transpose(Y))
+    if _iscommutative(Y, A)
+        _unsafe_mul!(transpose(X), transpose(A), transpose(Y))
+    else
+        _unsafe_mul!(X', A', Y')
+    end
     return X
 end
 # unwrap WrappedMaps
@@ -103,6 +113,15 @@ function _unsafe_mul!(X, Y::AbstractMatrix, A::LinearMap, α, β)
     else
         !isone(β) && rmul!(X, β)
         _unsafe_mul!(X', conj(α)*A', Y', true, true)
+    end
+    return X
+end
+function _unsafe_mul!(X, Y::TransposeAbsVecOrMat, A::LinearMap, α, β)
+    if _iscommutative(Y, A) && α isa RealOrComplex
+        iszero(β) || isone(β) || rmul!(X, β)
+        _unsafe_mul!(transpose(X), α*transpose(A), transpose(Y), true, !iszero(β))
+    else
+        invoke(_unsafe_mul!, Tuple{Any,AbstractMatrix,LinearMap,Any,Any}, X, Y, A, α, β)
     end
     return X
 end
