@@ -312,6 +312,9 @@ function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
 end
 # multiplication from the right is performed in place: X' = Q * Y' ⇔ X = Y * Q'
 _unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ) = _rmul!(copyto!(X, Y), Q)
+# row vectors are not contiguous, so compute x' = y' * Q as x = Q' * y
+_unsafe_mul!(X::LinearAlgebra.AdjointAbsVec, Y::AbstractMatrix, Q::AbstractQ) =
+    (_unsafe_mul!(parent(X), Q', vec(Y')); X)
 _unsafe_mul!(X::Adjoint{<:Any,<:AbstractMatrix}, Q::AbstractQ, Y::AbstractMatrix) =
     (_rmul!(copyto!(parent(X), Y'), Q'); X)
 # transpose(X) = Q * transpose(Y) ⇔ conj(X) = conj(Y) * Q'

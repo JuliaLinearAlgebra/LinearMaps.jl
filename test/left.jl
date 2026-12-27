@@ -151,3 +151,22 @@ end
     mul!(X, Y, 2L)
     @test (@allocated mul!(X, Y, 2L)) < (@allocated rmul!(X, L.lmap)) + sizeof(X) ÷ 2
 end
+
+@testset "multiplication of row vectors with AbstractQs" begin
+    n = 100
+    alloc(x, y, L) = @allocated mul!(x', y', L)
+    for T in (Float64, ComplexF64)
+        Q = qr(rand(T, n, n)).Q
+        M = Q * Matrix{T}(I, n, n)
+        x, y = zeros(T, n), rand(T, n)
+        for (L, LM) in ((LinearMap(Q), M), (LinearMap(Q)', M'))
+            xt = x'
+            @test mul!(xt, y', L) === xt
+            @test xt ≈ y' * LM
+            @test mul!(copy(x)', y', L, 2, 3) ≈ 2 * (y' * LM) + 3x'
+            @test mul!(x', reshape(collect(y'), 1, n), L) ≈ y' * LM
+            alloc(x, y, L)
+            @test alloc(x, y, L) < 2 * sizeof(x)
+        end
+    end
+end
