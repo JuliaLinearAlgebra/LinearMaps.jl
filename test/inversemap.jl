@@ -114,10 +114,8 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test issymmetric(A) == issymmetric(iA) == true
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
-    if VERSION >= v"1.8.0-"
-        @test transpose(A) \ x ≈ transpose(iA) * x
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test transpose(A) \ x ≈ transpose(iA) * x
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ### Wrapping a factorization
     iA = InverseMap(cholesky(A))
     # @test ishermitian(A) == ishermitian(iA) == true
@@ -125,9 +123,7 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
     # @test transpose(A) \ x ≈ transpose(iA) * x
-    if VERSION >= v"1.7.0"
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ## Real non-symmetric
     A = Float64[3 2; -2 5]; x = rand(2)
     ### Wrapping a matrix and factorize in solver
@@ -154,10 +150,8 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test issymmetric(A) == issymmetric(iA) == false
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
-    if VERSION >= v"1.8.0-"
-        @test transpose(A) \ x ≈ transpose(iA) * x
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test transpose(A) \ x ≈ transpose(iA) * x
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ### Wrapping a factorization
     iA = InverseMap(cholesky(A))
     # @test ishermitian(A) == ishermitian(iA) == true
@@ -165,9 +159,7 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     @test isposdef(A) == isposdef(iA) == true
     @test A \ x ≈ iA * x
     # @test transpose(A) \ x ≈ transpose(iA) * x
-    if VERSION >= v"1.7.0"
-        @test adjoint(A) \ x ≈ adjoint(iA) * x
-    end
+    @test adjoint(A) \ x ≈ adjoint(iA) * x
     ## Complex non-Hermitian
     A = ComplexF64[3 2im; 3im 5]; x = rand(ComplexF64, 2)
     ### Wrapping a matrix and factorize in solver
@@ -200,4 +192,33 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays, IterativeSolvers
     U = IterativeSolvers.cg(M, F - B * P)
     ## Solve using standard method and compare
     @test [M B; B' 0I] \ [F; G] ≈ [U; P] atol=1e-8
+end
+
+@testset "inverses of factorizations" begin
+    A = rand(4, 4) + 4I
+    b = rand(4)
+    for (F, M) in ((lu(A), A), (qr(A), A), (cholesky(A'A), A'A), (bunchkaufman(A + A'), A + A'),
+                    (lu(sparse(A)), A))
+        iA = InverseMap(F)
+        @test iA * b ≈ M \ b
+        @test iA' * b ≈ M' \ b
+        @test transpose(iA) * b ≈ transpose(M) \ b
+        @test LinearMap(iA) * b ≈ M \ b
+        @test !issymmetric(iA) || issymmetric(M)
+        @test !ishermitian(iA) || ishermitian(M)
+        @test !isposdef(iA) || isposdef(M)
+    end
+    @test isposdef(InverseMap(cholesky(A'A)))
+    # rectangular matrices
+    R = rand(5, 3)
+    iR = InverseMap(qr(R))
+    @test size(iR) == (3, 5)
+    @test iR * ones(5) ≈ R \ ones(5)
+    @test Matrix(iR) ≈ pinv(R)
+    # integer matrices
+    A = [4 1; 1 3]
+    iA = InverseMap(A; solver=(y, A, x) -> copyto!(y, A \ x))
+    @test eltype(iA) == Float64
+    @test iA * [1, 2] ≈ A \ [1, 2]
+    @test Matrix(iA) ≈ inv(A)
 end

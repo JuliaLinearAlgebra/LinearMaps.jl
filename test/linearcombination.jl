@@ -152,6 +152,22 @@ using LinearMaps: FiveArg, LinearMapTuple, LinearMapVector, FunctionMap
     @test Array(A - M) == 0 * A
 end
 
+@testset "sums of out-of-place maps" begin
+    Id = LinearMap{Float64}(identity, 3)
+    H = LinearMap{Float64}(x -> x ./ 2, 3)
+    workspace = zeros(3)
+    W1 = LinearMap{Float64}(x -> (workspace .= x; workspace), 3)
+    W2 = LinearMap{Float64}(x -> (workspace .= 10 .* x; workspace), 3)
+    x = [1.0, 2.0, 3.0]
+    for (maps, c) in (((Id, Id), 2), ((Id, H, H), 2), ((H, Id), 1.5), ((W1, W2), 11), ((W1, W2, W1), 12)),
+            LC in (sum(maps), sum(LinearMap{Float64}[maps...]))
+        @test LC * x == c * [1, 2, 3]
+        @test x == [1, 2, 3] # input is left untouched
+        @test LC * [1, 2, 3] == c * [1, 2, 3] # integer input
+        @test mul!(ones(3), LC, x, 2, 3) == 2c * [1, 2, 3] .+ 3
+    end
+end
+
 @testset "linear combinations of zero or one map" begin
     for maps in ((), LinearMap[], LinearMap{Float64}[])
         @test_throws AssertionError LinearMaps.LinearCombination{Float64}(maps)
@@ -178,6 +194,34 @@ end
             for α in (0, 1, 2), β in (0, 1, 2)
                 @test mul!(ones(T, size(z)), LC, z, α, β) ≈ α * (A * z) .+ β
             end
+        end
+    end
+end
+
+@testset "sum does not share the vector of maps" begin
+    A = LinearMap(rand(3, 3))
+    B = LinearMap{ComplexF64}(cumsum, 3)
+    for maps in ([A, A], LinearMap[A, B])
+        LC = sum(maps)
+        push!(maps, A)
+        @test length(LC.maps) == 2
+    end
+end
+
+@testset "sums of out-of-place maps don't allocate intermediate matrices" begin
+    n, k = 100, 10
+    A = rand(n, n)
+    L, F = LinearMap(A), LinearMap{Float64}(cumsum, n; ismutating=false)
+    X, Y = rand(n, k), rand(n, k)
+    M = A + Matrix(F)
+    alloc(Y, L, X, αβ...) = @allocated mul!(Y, L, X, αβ...)
+    for LC in (L + F, F + L)
+        @test mul!(copy(Y), LC, X) ≈ M * X
+        @test mul!(copy(Y), LC, X, 2.0, 3.0) ≈ 2 * (M * X) + 3Y
+        for αβ in ((), (2.0, 3.0))
+            alloc(Y, LC, X, αβ...)
+            # one vector per column
+            @test alloc(Y, LC, X, αβ...) < 2 * sizeof(Y)
         end
     end
 end

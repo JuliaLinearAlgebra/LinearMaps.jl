@@ -26,16 +26,13 @@ const LinearMapTupleOrVector = Union{LinearMapTuple,LinearMapVector}
 const NonEmptyLinearMapTuple = Tuple{LinearMap,Vararg{LinearMap}}
 const NonEmptyLinearMapTupleOrVector = Union{NonEmptyLinearMapTuple,LinearMapVector}
 
-Base.eltype(::LinearMap{T}) where {T} = T
+Base.eltype(::Type{<:LinearMap{T}}) where {T} = T
 
 # conversion to LinearMap
 Base.convert(::Type{LinearMap}, A::LinearMap) = A
 Base.convert(::Type{LinearMap}, A::AbstractVecOrMatOrQ) = LinearMap(A)
 
-convert_to_lmaps() = ()
-convert_to_lmaps(A) = (convert(LinearMap, A),)
-@inline convert_to_lmaps(A, B, Cs...) =
-    (convert(LinearMap, A), convert(LinearMap, B), convert_to_lmaps(Cs...)...)
+convert_to_lmaps(As...) = map(A -> convert(LinearMap, A), As)
 
 abstract type MulStyle end
 
@@ -56,6 +53,9 @@ MulStyle(::LinearMap) = ThreeArg() # default
 MulStyle(::AbstractVecOrMat) = FiveArg()
 MulStyle(::AbstractQ) = ThreeArg()
 MulStyle(A::LinearMap, As::LinearMap...) = MulStyle(MulStyle(A), MulStyle(As...))
+# combined MulStyle of a collection of maps; avoid splatting of (potentially long) vectors
+_mulstyle(maps::LinearMapTuple) = MulStyle(maps...)
+_mulstyle(maps::LinearMapVector) = mapreduce(MulStyle, MulStyle, maps; init=FiveArg())
 
 Base.isreal(A::LinearMap) = eltype(A) <: Real
 LinearAlgebra.issymmetric(::LinearMap) = false # default assumptions
@@ -93,6 +93,9 @@ _front(As::Tuple) = Base.front(As)
 _front(As::AbstractVector) = @inbounds @views As[begin:end-1]
 _tail(As::Tuple) = Base.tail(As)
 _tail(As::AbstractVector) = @inbounds @views As[begin+1:end]
+
+# elementwise comparison, independent of the storage type (tuple or vector)
+_equalmaps(As, Bs) = length(As) == length(Bs) && all(((A, B),) -> A == B, zip(As, Bs))
 
 _combine(A::LinearMap, B::LinearMap) = tuple(A, B)
 _combine(A::LinearMap, Bs::LinearMapTuple) = tuple(A, Bs...)
@@ -264,9 +267,75 @@ function mul!(y::AbstractMatrix, A::LinearMap, s::Number, α::Number, β::Number
 end
 
 _unsafe_mul!(y, A::MapOrVecOrMat, x) = mul!(y, A, x)
+# TwoArg maps may only provide out-of-place multiplication, in which case mul! ends up here
+_unsafe_mul!(y, A::LinearMap, x::AbstractVector) =
+    MulStyle(A) === TwoArg() ? copyto!(y, A * x) : mul!(y, A, x)
 _unsafe_mul!(y, A::AbstractVecOrMat, x, α, β) = mul!(y, A, x, α, β)
-_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat) = mul!(X, Y, A)
-_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat, α, β) = mul!(X, Y, A, α, β)
+_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat) = _matmul!(X, Y, A)
+_unsafe_mul!(X, Y::AbstractMatrix, A::AbstractVecOrMat, α, β) = _matmul!(X, Y, A, α, β)
+
+# X' = A * Y is computed as X = Y' * A', because multiplication is slow for wrapped X
+_matmul!(X, A, Y) = mul!(X, A, _unwrap_view(Y))
+_matmul!(X, A, Y, α, β) = mul!(X, A, _unwrap_view(Y), α, β)
+for (T, t) in ((:Adjoint, :adjoint), (:Transpose, :transpose))
+    @eval begin
+        function _matmul!(X::$T{<:RealOrComplex,<:AbstractMatrix}, A::AbstractMatrix{<:RealOrComplex},
+                            Y::AbstractMatrix{<:RealOrComplex})
+            mul!(parent(X), $t(_unwrap_view(Y)), $t(A))
+            return X
+        end
+        function _matmul!(X::$T{<:RealOrComplex,<:AbstractMatrix}, A::AbstractMatrix{<:RealOrComplex},
+                            Y::AbstractMatrix{<:RealOrComplex}, α::RealOrComplex, β::RealOrComplex)
+            mul!(parent(X), $t(_unwrap_view(Y)), $t(A), $t(α), $t(β))
+            return X
+        end
+        # turn views of adjoints/transposes into adjoints/transposes of views
+        _unwrap_view(X::SubArray{<:Any,2,<:$T{<:Any,<:AbstractMatrix}}) =
+            $t(view(parent(parent(X)), reverse(parentindices(X))...))
+    end
+end
+const AdjOrTransView = SubArray{<:Any,2,<:LinearAlgebra.AdjOrTransAbsMat}
+_matmul!(X::AdjOrTransView, A, Y) = (_matmul!(_unwrap_view(X), A, Y); X)
+_matmul!(X::AdjOrTransView, A, Y, α, β) = (_matmul!(_unwrap_view(X), A, Y, α, β); X)
+_unwrap_view(X) = X
+
+# AbstractQs only provide 3-arg multiplication with vectors and matrices
+function _unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    if iszero(β)
+        _unsafe_mul!(y, Q, x)
+        return isone(α) ? y : rmul!(y, α)
+    end
+    z = Q * x
+    y .= y .* β .+ z .* α
+    return y
+end
+# multiplication from the right is performed in place: X' = Q * Y' ⇔ X = Y * Q'
+_unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ) = _rmul!(copyto!(X, Y), Q)
+# row vectors are not contiguous, so compute x' = y' * Q as x = Q' * y
+_unsafe_mul!(X::LinearAlgebra.AdjointAbsVec, Y::AbstractMatrix, Q::AbstractQ) =
+    (_unsafe_mul!(parent(X), Q', vec(Y')); X)
+_unsafe_mul!(X::Adjoint{<:Any,<:AbstractMatrix}, Q::AbstractQ, Y::AbstractMatrix) =
+    (_rmul!(copyto!(parent(X), Y'), Q'); X)
+# transpose(X) = Q * transpose(Y) ⇔ conj(X) = conj(Y) * Q'
+_unsafe_mul!(X::Transpose{<:Any,<:AbstractMatrix}, Q::AbstractQ, Y::AbstractMatrix) =
+    (conj!(_rmul!(copyto!(parent(X), Y'), Q')); X)
+function _unsafe_mul!(X, Y::AbstractMatrix, Q::AbstractQ, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(X, β)
+    if iszero(β)
+        _unsafe_mul!(X, Y, Q)
+        return isone(α) ? X : rmul!(X, α)
+    end
+    X .= X .* β .+ (Y * Q) .* α
+    return X
+end
+# AbstractQs can be applied in place to arrays with contiguous columns only
+_iscontiguous(X) = X isa StridedVecOrMat && stride(X, 1) == 1
+_rmul!(X, Q) = _iscontiguous(X) ? rmul!(X, Q) : copyto!(X, copyto!(similar(X), X) * Q)
+_unsafe_mul!(y, Q::AbstractQ, x::AbstractVecOrMat) = _iscontiguous(y) ? mul!(y, Q, x) : copyto!(y, Q * x)
+_unsafe_mul!(X::AdjOrTransView, Q::AbstractQ, Y::AbstractMatrix) = (_unsafe_mul!(_unwrap_view(X), Q, Y); X)
+_unsafe_mul!(Y, Q::AbstractQ, s::Number) = rmul!(copyto!(Y, Q), s)
+_unsafe_mul!(Y, Q::AbstractQ, s::Number, α, β) = _generic_map_mul!(Y, WrappedMap(Q), s, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractVector, α, β) = _generic_map_mul!(y, A, x, α, β)
 _unsafe_mul!(y, A::LinearMap, x::AbstractMatrix) = _generic_map_mul!(y, A, x)
 _unsafe_mul!(y, A::LinearMap, x::AbstractMatrix, α, β) = _generic_map_mul!(y, A, x, α, β)
@@ -274,43 +343,44 @@ _unsafe_mul!(Y, A::LinearMap, s::Number) = _generic_map_mul!(Y, A, s)
 _unsafe_mul!(Y, A::LinearMap, s::Number, α, β) = _generic_map_mul!(Y, A, s, α, β)
 
 function _generic_map_mul!(y, A, x::AbstractVector, α, β)
-    # this function needs to call mul! for, e.g.,  AdjointMap{...,<:CustomMap}
-    if isone(α)
-        iszero(β) && return mul!(y, A, x)
-        z = A * x
-        if isone(β)
-            y .+= z
-        else
-            y .= y.*β .+ z
-        end
-        return y
-    elseif iszero(α)
-        iszero(β) && return fill!(y, zero(eltype(y)))
-        isone(β) && return y
-        # β != 0, 1
-        return rmul!(y, β)
-    else # α != 0, 1
-        iszero(β) && return rmul!(mul!(y, A, x), α)
-        z = A * x
-        if isone(β)
-            y .+= z .* α
-        else
-            y .= y .* β .+ z .* α
-        end
-        return y
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    if iszero(β)
+        # this function needs to call mul! for, e.g.,  AdjointMap{...,<:CustomMap}
+        mul!(y, A, x)
+        return isone(α) ? y : rmul!(y, α)
     end
+    z = A * x
+    y .= y .* β .+ z .* α
+    return y
 end
-function _generic_map_mul!(Y, A, X::AbstractMatrix)
-    for (Xi, Yi) in zip(eachcol(X), eachcol(Y))
-        mul!(Yi, A, Xi)
+_generic_map_mul!(Y, A, X::AbstractMatrix) =
+    (_columnwise_mul!(_unwrap_view(Y), A, _unwrap_view(X)); Y)
+_generic_map_mul!(Y, A, X::AbstractMatrix, α, β) =
+    (_columnwise_mul!(_unwrap_view(Y), A, _unwrap_view(X), α, β); Y)
+function _columnwise_mul!(Y, A, X, αβ...)
+    for (Xi, Yi) in zip(_eachcol(X), eachcol(Y))
+        mul!(Yi, A, Xi, αβ...)
     end
     return Y
 end
-function _generic_map_mul!(Y, A, X::AbstractMatrix, α, β)
-    for (Xi, Yi) in zip(eachcol(X), eachcol(Y))
-        mul!(Yi, A, Xi, α, β)
-    end
+# multiplication is slow for columns of complex adjoints, therefore conjugate the parent of
+# the destination in-place, and copy the columns of the source to a buffer
+const ComplexAdjoint = Adjoint{<:Complex,<:AbstractMatrix}
+function _columnwise_mul!(Y::ComplexAdjoint, A, X)
+    _columnwise_mul!(transpose(parent(Y)), A, X)
+    conj!(parent(Y))
     return Y
+end
+function _columnwise_mul!(Y::ComplexAdjoint, A, X, α, β)
+    iszero(β) || conj!(parent(Y))
+    _columnwise_mul!(transpose(parent(Y)), A, X, α, β)
+    conj!(parent(Y))
+    return Y
+end
+_eachcol(X) = eachcol(X)
+function _eachcol(X::ComplexAdjoint)
+    buffer = similar(parent(X), axes(X, 1))
+    return (copyto!(buffer, Xi) for Xi in eachcol(X))
 end
 function _generic_map_mul!(Y, A, s::Number)
     T = promote_type(eltype(A), typeof(s))
@@ -349,15 +419,15 @@ include("khatrirao.jl") # Khatri-Rao and face-splitting products
 include("fillmap.jl") # linear maps representing constantly filled matrices
 include("embeddedmap.jl") # embedded linear maps
 include("conversion.jl") # conversion of linear maps to matrices
+include("inversemap.jl")
 include("show.jl") # show methods for LinearMap objects
 include("getindex.jl") # getindex functionality
-include("inversemap.jl")
 include("trace.jl")
 
 """
     LinearMap(A::LinearMap; kwargs...)::WrappedMap
     LinearMap(A::AbstractVecOrMatOrQ; kwargs...)::WrappedMap
-    LinearMap(J::UniformScaling, M::Int)::UniformScalingMap
+    LinearMap(J::UniformScaling, M::Int, N::Int = M)::UniformScalingMap
     LinearMap{T=Float64}(f, [fc,], M::Int, N::Int = M; kwargs...)::FunctionMap
     LinearMap(A::MapOrVecOrMat, dims::Dims{2}, index::NTuple{2, AbstractVector{Int}})::EmbeddedMap
     LinearMap(A::MapOrVecOrMat, dims::Dims{2}; offset::Dims{2})::EmbeddedMap
@@ -366,7 +436,8 @@ Construct a linear map object, either
 
 1. from an existing `LinearMap` or `AbstractVecOrMat`/`AbstractQ` `A`, with the purpose of
   redefining its properties via the keyword arguments `kwargs`, see below;
-2. a `UniformScaling` object `J` with specified (square) dimension `M`;
+2. a `UniformScaling` object `J` with specified (square) dimension `M` (`N`, if given, must
+  equal `M`);
 3. from a function or callable object `f`;
 4. from an existing `LinearMap` or `AbstractVecOrMat`/`AbstractQ` `A`, embedded in a larger
    zero map.
@@ -409,6 +480,7 @@ again) `L[offset[1] .+ axes(A, 1), offset[2] .+ axes(A, 2)] == A`.
 """
 LinearMap(A::MapOrVecOrMat; kwargs...) = WrappedMap(A; kwargs...)
 LinearMap(J::UniformScaling, M::Int) = UniformScalingMap(J.λ, M)
+LinearMap(J::UniformScaling, M::Int, N::Int) = UniformScalingMap(J.λ, M, N)
 LinearMap(f, M::Int; kwargs...) = LinearMap{Float64}(f, M; kwargs...)
 LinearMap(f, M::Int, N::Int; kwargs...) = LinearMap{Float64}(f, M, N; kwargs...)
 LinearMap(f, fc, M::Int; kwargs...) = LinearMap{Float64}(f, fc, M; kwargs...)
@@ -420,12 +492,8 @@ LinearMap(A::MapOrVecOrMat, dims::Dims{2}; offset::Dims{2}) =
     EmbeddedMap(convert(LinearMap, A), dims; offset=offset)
 
 LinearMap{T}(A::MapOrVecOrMat; kwargs...) where {T} = WrappedMap{T}(A; kwargs...)
+LinearMap{T}(J::UniformScaling, M::Int, N::Int = M) where {T} =
+    UniformScalingMap(convert(T, J.λ), M, N)
 LinearMap{T}(f, args...; kwargs...) where {T} = FunctionMap{T}(f, args...; kwargs...)
-
-@static if !isdefined(Base, :get_extension)
-    include("../ext/LinearMapsChainRulesCoreExt.jl")
-    include("../ext/LinearMapsSparseArraysExt.jl")
-    include("../ext/LinearMapsStatisticsExt.jl")
-end
 
 end # module

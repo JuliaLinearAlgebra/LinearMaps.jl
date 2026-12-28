@@ -64,7 +64,7 @@ for (Typ, prop, text) in ((AdjointMap, ishermitian, "adjoint"), (TransposeMap, i
                 _unsafe_mul!(y, A.lmap, x) : _generic_map_mul!(y, A, x)
 
         @eval _unsafe_mul!(y, A::$Typ, x::$In, α, β) =
-            ishermitian(A.lmap) ?
+            $prop(A.lmap) ?
                 _unsafe_mul!(y, A.lmap, x, α, β) : _generic_map_mul!(y, A, x, α, β)
     end
 end
@@ -82,7 +82,7 @@ for In in (AbstractVector, AbstractMatrix)
             if !iszero(β)
                 z = similar(y)
                 _unsafe_mul!(z, Ac.lmap.lmap, xca)
-                y .= y .* β + conj.(z)
+                y .= y .* β .+ conj.(z)
             else
                 conj!(_unsafe_mul!(y, Ac.lmap.lmap, xca))
             end

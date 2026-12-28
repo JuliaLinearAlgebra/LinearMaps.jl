@@ -8,7 +8,7 @@ end
 Base.show(io::IO, A::LinearMap) = print(io, map_show(io, A, 0))
 
 map_show(io::IO, A::LinearMap, i) = ' '^i * map_summary(A) * _show(io, A, i)
-map_show(io::IO, A::AbstractVecOrMatOrQ, i) = ' '^i * summary(A)
+map_show(io::IO, A, i) = ' '^i * summary(A)
 _show(io::IO, ::LinearMap, _) = ""
 function _show(io::IO, A::FunctionMap{T,F,Nothing}, _) where {T,F}
     "($(A.f); issymmetric=$(A._issymmetric), ishermitian=$(A._ishermitian), isposdef=$(A._isposdef))"
@@ -16,13 +16,14 @@ end
 function _show(io::IO, A::FunctionMap, _)
     "($(A.f), $(A.fc); issymmetric=$(A._issymmetric), ishermitian=$(A._ishermitian), isposdef=$(A._isposdef))"
 end
-function _show(io::IO, A::Union{CompositeMap,LinearCombination,KroneckerMap,KroneckerSumMap}, i)
+function _show(io::IO, A::Union{CompositeMap,LinearCombination,KroneckerMap,KroneckerSumMap,KhatriRaoMap,FaceSplittingMap}, i)
     n = length(A.maps)
     " with $n map" * (n>1 ? "s" : "") * ":\n" * print_maps(io, A.maps, i+2)
 end
-function _show(io::IO, A::Union{AdjointMap,TransposeMap,WrappedMap}, i)
+function _show(io::IO, A::Union{AdjointMap,TransposeMap,WrappedMap,EmbeddedMap}, i)
     " of\n" * map_show(io, A.lmap, i+2)
 end
+_show(io::IO, A::InverseMap, i) = " of\n" * map_show(io, A.A, i+2)
 function _show(io::IO, A::BlockMap, i)
     nrows = length(A.rows)
     n = length(A.maps)
@@ -52,30 +53,8 @@ function _show_typeof(A::FunctionMap{T,<:Any,<:Any,iip}) where {T,iip}
 end
 
 function print_maps(io::IO, maps, k)
+    lines(inds) = join((map_show(io, maps[i], k) for i in inds), '\n')
     n = length(maps)
-    str = ""
-    if get(io, :limit, true) && n > 10
-        s = 1:5
-        e = n-5:n
-        if e[1] - s[end] > 1
-            for i in s
-                str *= map_show(io, maps[i], k) * '\n'
-            end
-            str *= ' '^k * '⋮'
-            for i in e
-                str *= '\n' * map_show(io, maps[i], k)
-            end
-        else
-            for i in 1:n-1
-                str *= map_show(io, maps[i], k) * '\n'
-            end
-            str *= map_show(io, last(maps), k)
-        end
-    else
-        for i in 1:n-1
-            str *= map_show(io, maps[i], k) * '\n'
-        end
-        str *= map_show(io, last(maps), k)
-    end
-    return str
+    get(io, :limit, true) && n > 11 || return lines(1:n)
+    return lines(1:5) * '\n' * ' '^k * "⋮\n" * lines(n-5:n)
 end

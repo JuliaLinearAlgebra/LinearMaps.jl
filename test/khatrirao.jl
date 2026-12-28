@@ -23,4 +23,13 @@ using Test, LinearMaps, LinearAlgebra
             @test mul!(copy(x), K', y, α, β) == x * β + K' * y * α
         end
     end
+    A, B = rand(3, 2), rand(3, 4)
+    G = facesplitting(A, B)
+    x = rand(8)
+    @test mul!(fill(NaN, 3), G, x) ≈ mul!(fill(NaN, 3), G, x, 1, 0) ≈ Matrix(G) * x
+    @test mul!(fill(NaN, 8), khatrirao(A', B'), ones(3), 2, 0) ≈ 2 * Matrix(G)' * ones(3)
+    @test_throws ArgumentError khatrirao(A, B)
+    @test_throws ArgumentError facesplitting(A', B')
+    @test_throws AssertionError LinearMaps.KhatriRaoMap{Float64}((complex(A'), B'))
+    @test_throws AssertionError LinearMaps.FaceSplittingMap{Float64}((complex(A), B))
 end
