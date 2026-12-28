@@ -28,55 +28,20 @@ Base.axes(A::CompositeMap) = (axes(last(A.maps))[1], axes(first(A.maps))[2])
 Base.isreal(A::CompositeMap) = all(isreal, A.maps) # sufficient but not necessary
 
 # the following rules are sufficient but not necessary
-for (f, _f, g) in ((:issymmetric, :_issymmetric, :transpose),
-                    (:ishermitian, :_ishermitian, :adjoint))
-    @eval begin
-        LinearAlgebra.$f(A::CompositeMap) = $_f(A.maps)
-        $_f(maps::Tuple{}) = true
-        $_f(maps::Tuple{<:LinearMap}) = $f(first(maps))
-        $_f(maps::LinearMapTuple) =
-            maps[end] == $g(first(maps)) && $_f(Base.front(Base.tail(maps)))
-        function $_f(maps::LinearMapVector)
-            n = length(maps)
-            if n == 0
-                return true
-            elseif n == 1
-                return ($f(first(maps)))::Bool
-            else
-                return ((last(maps) == $g(first(maps)))::Bool && $_f(@views maps[begin+1:end-1]))
-            end
-        end
-        # since the introduction of ScaledMap, the following cases cannot occur
-        # function $_f(maps::Tuple{Vararg{LinearMap}}) # length(maps) >= 2
-            # if maps[1] isa UniformScalingMap{<:RealOrComplex}
-            #     return $f(maps[1]) && $_f(Base.tail(maps))
-            # elseif maps[end] isa UniformScalingMap{<:RealOrComplex}
-            #     return $f(maps[end]) && $_f(Base.front(maps))
-            # else
-                # return maps[end] == $g(maps[1]) && $_f(Base.front(Base.tail(maps)))
-            # end
-        # end
-    end
-end
-
+LinearAlgebra.issymmetric(A::CompositeMap) =
+    _ispalindromic(issymmetric, (L, F) -> L == transpose(F), A.maps)
+LinearAlgebra.ishermitian(A::CompositeMap) =
+    _ispalindromic(ishermitian, (L, F) -> L == adjoint(F), A.maps)
 # A * B * A and A * B * A' are positive definite if (sufficient condition) A & B are positive definite
-LinearAlgebra.isposdef(A::CompositeMap) = _isposdef(A.maps)
-_isposdef(maps::Tuple{}) = true # empty product is equivalent to "I" which is pos. def.
-_isposdef(maps::Tuple{<:LinearMap}) = isposdef(maps[1])
-function _isposdef(maps::LinearMapTuple)
-    (maps[end] == adjoint(maps[1]) || maps[end] == maps[1]) &&
-        isposdef(maps[1]) && _isposdef(Base.front(Base.tail(maps)))
-end
-function _isposdef(maps::LinearMapVector)
-    n = length(maps)
-    if n == 0
-        return true
-    elseif n == 1
-        return isposdef(first(maps))
-    else
-        return (last(maps) == adjoint(first(maps)) || last(maps) == first(maps)) &&
-            isposdef(first(maps)) && _isposdef(maps[begin+1:end-1])
-    end
+LinearAlgebra.isposdef(A::CompositeMap) =
+    _ispalindromic(isposdef, (L, F) -> (L == adjoint(F) || L == F) && isposdef(F), A.maps)
+
+# check if the outermost pairs of maps satisfy `ispair`, and the middle one (if any) `ismiddle`
+function _ispalindromic(ismiddle, ispair, maps)
+    isempty(maps) && return true
+    length(maps) == 1 && return ismiddle(first(maps))::Bool
+    return ispair(last(maps), first(maps))::Bool &&
+        _ispalindromic(ismiddle, ispair, _front(_tail(maps)))
 end
 
 # scalar multiplication and division (non-commutative case)
@@ -188,7 +153,18 @@ function Base.:(*)(A::CompositeMap, x::AbstractVector)
 end
 
 _unsafe_mul!(y, A::CompositeMap, x::AbstractVector) = _compositemul!(y, A, x)
-_unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix) = _compositemul!(y, A, x)
+function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix)
+    return _usebuffers(A, x) ?
+        _generic_map_mul!(y, BufferedCompositeMap(A, x, false), x) :
+        _compositemul!(y, A, x)
+end
+function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    _usebuffers(A, x) &&
+        return _generic_map_mul!(y, BufferedCompositeMap(A, x, !iszero(β)), x, α, β)
+    z = foldl((z, L) -> _intermediate(nothing, L, z), _front(A.maps), init=x)
+    return _unsafe_mul!(y, last(A.maps), z, α, β)
+end
 
 # Compute y = A * x. By default, all intermediate results are newly allocated. Arrays returned
 # by maps are never written to, because these may be their argument or some internal workspace.
@@ -225,8 +201,56 @@ function __compositemul!(y, maps::LinearMapTupleOrVector, x, source, dest)
 end
 
 _intermediate(::Nothing, A, x) = convert(AbstractArray, A * x)
+_intermediate(::Nothing, A::LinearMap, x::AbstractMatrix) =
+    _unsafe_mul!(_similar(x, promote_type(eltype(A), eltype(x)), size(A, 1), size(x, 2)), A, x)
+_intermediate(::Nothing, A::Union{WrappedMap,UniformScalingMap}, x::AbstractMatrix) =
+    convert(AbstractArray, A * x)
 function _intermediate(workspace, A, x)
     z = view(workspace, 1:size(A, 1), axes(x)[2:end]...)
     _unsafe_mul!(z, A, x)
     return z
+end
+
+# uninitialized dense array, of the same kind as `x` if that is dense
+function _similar(x, ::Type{T}, dims::Int...) where {T}
+    z = similar(x, T, dims)
+    return z isa DenseArray ? z : Array{T}(undef, dims)
+end
+
+# Products of function maps are applied to matrices column by column, and the vectors for
+# intermediate results are reused. Other maps are typically faster when applied to matrices.
+_iscolumnwise(::LinearMap) = false
+_iscolumnwise(::FunctionMap) = true
+_iscolumnwise(A::Union{TransposeMap,AdjointMap,ScaledMap}) = _iscolumnwise(A.lmap)
+function _usebuffers(A::CompositeMap{T}, x) where {T}
+    S = promote_type(T, eltype(x))
+    # all intermediate results need to have the same eltype
+    return all(L -> _iscolumnwise(L) && promote_type(eltype(L), eltype(x)) == S, A.maps)
+end
+
+struct BufferedCompositeMap{T,C<:CompositeMap{T},V,W} <: LinearMap{T}
+    map::C
+    source::V
+    dest::V
+    result::W
+end
+function BufferedCompositeMap(A::CompositeMap{T}, x, add) where {T}
+    S = promote_type(T, eltype(x))
+    source, dest = map(n -> _similar(x, S, n), _workspace_rows(A.maps))
+    # function maps can't add to their output
+    result = add ? _similar(x, S, size(A, 1)) : nothing
+    return BufferedCompositeMap{T,typeof(A),typeof(source),typeof(result)}(A, source, dest, result)
+end
+Base.size(A::BufferedCompositeMap) = size(A.map)
+
+_unsafe_mul!(y, A::BufferedCompositeMap, x::AbstractVector) =
+    __compositemul!(y, A.map.maps, x, A.source, A.dest)
+function _unsafe_mul!(y, A::BufferedCompositeMap, x::AbstractVector, α, β)
+    if iszero(β)
+        _unsafe_mul!(y, A, x)
+        return isone(α) ? y : rmul!(y, α)
+    end
+    z = _unsafe_mul!(A.result, A, x)
+    y .= y .* β .+ z .* α
+    return y
 end
