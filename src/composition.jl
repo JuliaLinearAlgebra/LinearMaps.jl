@@ -155,13 +155,16 @@ end
 _unsafe_mul!(y, A::CompositeMap, x::AbstractVector) = _compositemul!(y, A, x)
 function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix)
     return _usebuffers(A, x) ?
-        _generic_map_mul!(y, BufferedCompositeMap(A, x, false), x) :
+        _generic_map_mul!(y, BufferedCompositeMap(A, _workspaces(A, x)..., nothing), x) :
         _compositemul!(y, A, x)
 end
 function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix, α, β)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
-    _usebuffers(A, x) &&
-        return _generic_map_mul!(y, BufferedCompositeMap(A, x, !iszero(β)), x, α, β)
+    if _usebuffers(A, x)
+        # function maps can't add to their output
+        result = iszero(β) ? nothing : _similar(x, promote_type(eltype(A), eltype(x)), size(A, 1))
+        return _generic_map_mul!(y, BufferedCompositeMap(A, _workspaces(A, x)..., result), x, α, β)
+    end
     z = foldl((z, L) -> _intermediate(nothing, L, z), _front(A.maps), init=x)
     return _unsafe_mul!(y, last(A.maps), z, α, β)
 end
@@ -228,29 +231,96 @@ function _usebuffers(A::CompositeMap{T}, x) where {T}
     return all(L -> _iscolumnwise(L) && promote_type(eltype(L), eltype(x)) == S, A.maps)
 end
 
+# product with storage for intermediate results and, for adding to the output, the result
 struct BufferedCompositeMap{T,C<:CompositeMap{T},V,W} <: LinearMap{T}
     map::C
     source::V
     dest::V
     result::W
 end
-function BufferedCompositeMap(A::CompositeMap{T}, x, add) where {T}
+function _workspaces(A::CompositeMap{T}, x, dims = ()) where {T}
     S = promote_type(T, eltype(x))
-    source, dest = map(n -> _similar(x, S, n), _workspace_rows(A.maps))
-    # function maps can't add to their output
-    result = add ? _similar(x, S, size(A, 1)) : nothing
-    return BufferedCompositeMap{T,typeof(A),typeof(source),typeof(result)}(A, source, dest, result)
+    nsource, ndest = _workspace_rows(A.maps)
+    return _similar(x, S, nsource, dims...), _similar(x, S, ndest, dims...)
 end
-Base.size(A::BufferedCompositeMap) = size(A.map)
 
-_unsafe_mul!(y, A::BufferedCompositeMap, x::AbstractVector) =
-    __compositemul!(y, A.map.maps, x, A.source, A.dest)
-function _unsafe_mul!(y, A::BufferedCompositeMap, x::AbstractVector, α, β)
-    if iszero(β)
-        _unsafe_mul!(y, A, x)
-        return isone(α) ? y : rmul!(y, α)
+"""
+    LinearMaps.plan(A::CompositeMap, x::AbstractVecOrMat)
+
+Return a linear map that acts like the product `A`, but allocates the storage for
+intermediate results only once, and reuses it whenever it is multiplied by arrays like `x`,
+i.e., of the same (or a compatible) element type and at most as many columns. The values in
+`x` are not used. This is useful if a product of linear maps is applied repeatedly, for
+instance in iterative solvers, preferably via `mul!`.
+
+If `x` is a matrix, the plan can also be multiplied by vectors. If `x` is a vector, the plan
+is applied to matrices column by column.
+
+!!! warning
+    The storage is shared between a plan and its `adjoint` and `transpose`. Therefore, these
+    must not be used by several tasks at the same time.
+
+# Examples
+```jldoctest; setup=(using LinearAlgebra, LinearMaps)
+julia> A = LinearMap(cumsum!, 3; ismutating=true) * LinearMap([1 2; 3 4; 5 6]);
+
+julia> x = [1.0, 1.0];
+
+julia> P = LinearMaps.plan(A, x);
+
+julia> mul!(zeros(3), P, x)
+3-element Vector{Float64}:
+  3.0
+ 10.0
+ 21.0
+```
+"""
+function plan(A::CompositeMap{T}, x::AbstractVecOrMat) where {T}
+    dims = Base.tail(size(x))
+    # the result of either A or A'
+    result = _similar(x, promote_type(T, eltype(x)), maximum(size(A)), dims...)
+    source, dest = _workspaces(A, x, dims)
+    return BufferedCompositeMap(A, source, dest, result)
+end
+
+Base.size(A::BufferedCompositeMap) = size(A.map)
+for f in (:issymmetric, :ishermitian, :isposdef)
+    @eval LinearAlgebra.$f(A::BufferedCompositeMap) = $f(A.map)
+end
+# The intermediate results of A' have the same sizes as those of A, but in reverse order, so
+# the same storage can be used, beginning with the one for the last intermediate result of A
+for f in (:adjoint, :transpose)
+    @eval function LinearAlgebra.$f(A::BufferedCompositeMap)
+        B = $f(A.map)
+        source, dest = isodd(length(A.map.maps)) ? (A.dest, A.source) : (A.source, A.dest)
+        return BufferedCompositeMap(B, source, dest, A.result)
     end
-    z = _unsafe_mul!(A.result, A, x)
-    y .= y .* β .+ z .* α
-    return y
+end
+
+function _check_plan(A::BufferedCompositeMap, x)
+    S = eltype(A.source)
+    promote_type(S, eltype(x)) == S ||
+        throw(ArgumentError("plan for element type $S can't be applied to array with element type $(eltype(x))"))
+    size(x, 2) <= size(A.source, 2) ||
+        throw(DimensionMismatch("plan for $(size(A.source, 2)) columns can't be applied to array with $(size(x, 2)) columns"))
+    return nothing
+end
+
+const BufferedMatrixMap = BufferedCompositeMap{<:Any,<:Any,<:AbstractMatrix}
+for (Map, Arr) in ((BufferedCompositeMap, AbstractVector), (BufferedMatrixMap, AbstractMatrix))
+    @eval function _unsafe_mul!(y, A::$Map, x::$Arr)
+        _check_plan(A, x)
+        return __compositemul!(y, A.map.maps, x, A.source, A.dest)
+    end
+    @eval function _unsafe_mul!(y, A::$Map, x::$Arr, α, β)
+        iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+        if iszero(β)
+            _unsafe_mul!(y, A, x)
+            return isone(α) ? y : rmul!(y, α)
+        end
+        z = size(A.result) == size(y) ? A.result : view(A.result, axes(y)...)
+        _unsafe_mul!(z, A, x)
+        y .= y .* β .+ z .* α
+        return y
+    end
 end

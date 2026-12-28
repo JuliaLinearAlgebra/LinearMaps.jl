@@ -69,6 +69,13 @@ LinearAlgebra.transpose(::LinearMap)
 LinearAlgebra.adjoint(::LinearMap)
 ```
 
+Multiplying a product of linear maps requires storage for intermediate results. If a product
+is applied repeatedly, this storage can be allocated once and reused.
+
+```@docs
+LinearMaps.plan
+```
+
 ### `KroneckerMap` and `KroneckerSumMap`
 
 Types for representing Kronecker products and Kronecker sums, resp., lazily.
