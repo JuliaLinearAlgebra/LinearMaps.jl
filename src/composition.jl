@@ -187,77 +187,46 @@ function Base.:(*)(A::CompositeMap, x::AbstractVector)
         invoke(*, Tuple{LinearMap, AbstractVector}, A, x)
 end
 
-function _unsafe_mul!(y, A::CompositeMap, x::AbstractVector)
-    MulStyle(A) === TwoArg() ?
-        copyto!(y, A*x) :
-        _compositemul!(y, A, x)
-    return y
-end
+_unsafe_mul!(y, A::CompositeMap, x::AbstractVector) = _compositemul!(y, A, x)
 _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix) = _compositemul!(y, A, x)
-_unsafe_mul!(y, A::CompositeMap{<:Any,<:Tuple{LinearMap}}, x::AbstractVector) =
-    _unsafe_mul!(y, A.maps[1], x)
-_unsafe_mul!(y, A::CompositeMap{<:Any,<:Tuple{LinearMap}}, X::AbstractMatrix) =
-    _unsafe_mul!(y, A.maps[1], X)
 
-function _compositemul!(y, A::CompositeMap{<:Any,<:Tuple{LinearMap,LinearMap}}, x,
-                        source = nothing,
-                        dest = nothing)
-    if isnothing(source)
-        z = convert(AbstractArray, A.maps[1] * x)
-        _unsafe_mul!(y, A.maps[2], z)
-        return y
-    else
-        _unsafe_mul!(source, A.maps[1], x)
-        _unsafe_mul!(y, A.maps[2], source)
-        return y
+# Compute y = A * x. By default, all intermediate results are newly allocated. Arrays returned
+# by maps are never written to, because these may be their argument or some internal workspace.
+# Optionally, intermediate results are stored alternately in `source` and `dest`, beginning
+# with `source`. These must be large enough for the respective intermediate results.
+function _compositemul!(y, A::CompositeMap, x, source = nothing, dest = nothing)
+    if !(isnothing(source) && isnothing(dest))
+        nsource, ndest = _workspace_rows(A.maps)
+        _check_workspace("source", source, (nsource, size(x)[2:end]...))
+        _check_workspace("dest", dest, (ndest, size(x)[2:end]...))
     end
-end
-_compositemul!(y, A::CompositeMap{<:Any,<:LinearMapTuple}, x, s = nothing, d = nothing) =
-    _compositemulN!(y, A, x, s, d)
-function _compositemul!(y, A::CompositeMap{<:Any,<:LinearMapVector}, x,
-                        source = nothing,
-                        dest = nothing)
-    N = length(A.maps)
-    if N == 1
-        return _unsafe_mul!(y, A.maps[begin], x)
-    elseif N == 2
-        return _unsafe_mul!(y, A.maps[end] * A.maps[begin], x)
-    else
-        return _compositemulN!(y, A, x, source, dest)
-    end
+    return __compositemul!(y, A.maps, x, source, dest)
 end
 
-function _compositemulN!(y, A::CompositeMap, x,
-                         src = nothing,
-                         dst = nothing)
-    N = length(A.maps) # ≥ 3
-    n = n0 = firstindex(A.maps)
-    source = isnothing(src) ?
-        convert(AbstractArray, A.maps[n] * x) :
-        _unsafe_mul!(src, A.maps[n], x)
-    n += 1
-    dest = isnothing(dst) ?
-        convert(AbstractArray, A.maps[n] * source) :
-        _unsafe_mul!(dst, A.maps[n], source)
-    dest, source = source, dest # alternate dest and source
-    for n in (n0+2):N-1
-        dest = _resize(dest, (size(A.maps[n], 1), size(x)[2:end]...))
-        _unsafe_mul!(dest, A.maps[n], source)
-        dest, source = source, dest # alternate dest and source
-    end
-    _unsafe_mul!(y, last(A.maps), source)
-    return y
+# number of rows that are required for `source` and `dest`, which swap roles after each map
+_workspace_rows(::Tuple{LinearMap}) = (0, 0)
+function _workspace_rows(maps::LinearMapTupleOrVector)
+    length(maps) == 1 && return (0, 0)
+    ndest, nsource = _workspace_rows(_tail(maps))
+    return (max(size(first(maps), 1), nsource), ndest)
 end
 
-function _resize(dest::AbstractVector, sz::Tuple{<:Integer})
-    try
-        resize!(dest, sz[1])
-    catch err
-        dest = similar(dest, sz)
-    end
-    dest
+_check_workspace(name, ::Nothing, sz) = nothing
+function _check_workspace(name, workspace, sz)
+    ndims(workspace) == length(sz) && all(size(workspace) .>= sz) && return nothing
+    throw(DimensionMismatch("array `$name` for intermediate results has size $(size(workspace)), but needs to have at least size $sz"))
 end
-function _resize(dest::AbstractMatrix, sz::Tuple{<:Integer,<:Integer})
-    size(dest) == sz && return dest
-    similar(dest, sz)
+
+__compositemul!(y, maps::Tuple{LinearMap}, x, source, dest) = _unsafe_mul!(y, first(maps), x)
+function __compositemul!(y, maps::LinearMapTupleOrVector, x, source, dest)
+    length(maps) == 1 && return _unsafe_mul!(y, first(maps), x)
+    z = _intermediate(source, first(maps), x)
+    return __compositemul!(y, _tail(maps), z, dest, source)
+end
+
+_intermediate(::Nothing, A, x) = convert(AbstractArray, A * x)
+function _intermediate(workspace, A, x)
+    z = view(workspace, 1:size(A, 1), axes(x)[2:end]...)
+    _unsafe_mul!(z, A, x)
+    return z
 end
