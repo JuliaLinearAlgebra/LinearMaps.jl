@@ -82,7 +82,7 @@ for In in (AbstractVector, AbstractMatrix)
             if !iszero(β)
                 z = similar(y)
                 _unsafe_mul!(z, Ac.lmap.lmap, xca)
-                y .= y .* β + conj.(z)
+                y .= y .* β .+ conj.(z)
             else
                 conj!(_unsafe_mul!(y, Ac.lmap.lmap, xca))
             end
