@@ -303,5 +303,17 @@ end
         end
         @test LinearMaps._compositemul!(y, K, x) ≈ M * x0
     end
-    @test_throws BoundsError LinearMaps._compositemul!(zeros(4), LinearMap(A) * B, rand(3), zeros(5))
+    # required sizes: 5 and 6 for the first array, 3 for the second one
+    for P in (LinearMap(A) * B * C * D, LinearMaps.CompositeMap{Float64}(LinearMap{Float64}[(LinearMap(A) * B * C * D).maps...]))
+        x, X, y, Y = rand(5), rand(5, 2), zeros(4), zeros(4, 2)
+        mul(args...) = LinearMaps._compositemul!(args...)
+        @test mul(y, P, x, zeros(6), zeros(3)) ≈ A * B * C * D * x
+        @test mul(Y, P, X, zeros(6, 2), zeros(3, 2)) ≈ A * B * C * D * X
+        err = DimensionMismatch("array `source` for intermediate results has size (5,), but needs to have at least size (6,)")
+        @test_throws err mul(y, P, x, zeros(5), zeros(3))
+        err = DimensionMismatch("array `dest` for intermediate results has size (2,), but needs to have at least size (3,)")
+        @test_throws err mul(y, P, x, zeros(6), zeros(2))
+        @test_throws DimensionMismatch mul(Y, P, X, zeros(6, 1), zeros(3, 2))
+        @test_throws DimensionMismatch mul(Y, P, X, zeros(12), zeros(6))
+    end
 end

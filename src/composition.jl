@@ -190,12 +190,32 @@ end
 _unsafe_mul!(y, A::CompositeMap, x::AbstractVector) = _compositemul!(y, A, x)
 _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix) = _compositemul!(y, A, x)
 
-# Compute y = A * x, storing intermediate results alternately in `source` and `dest`, if
-# provided. These must have at least as many rows as the respective intermediate results, and
-# as many columns as `x`. Otherwise, apply the maps out-of-place. The arrays returned by maps
-# are not reused, because these may be their argument or some internal workspace.
-_compositemul!(y, A::CompositeMap, x, source = nothing, dest = nothing) =
-    __compositemul!(y, A.maps, x, source, dest)
+# Compute y = A * x. By default, all intermediate results are newly allocated. Arrays returned
+# by maps are never written to, because these may be their argument or some internal workspace.
+# Optionally, intermediate results are stored alternately in `source` and `dest`, beginning
+# with `source`. These must be large enough for the respective intermediate results.
+function _compositemul!(y, A::CompositeMap, x, source = nothing, dest = nothing)
+    if !(isnothing(source) && isnothing(dest))
+        nsource, ndest = _workspace_rows(A.maps)
+        _check_workspace("source", source, (nsource, size(x)[2:end]...))
+        _check_workspace("dest", dest, (ndest, size(x)[2:end]...))
+    end
+    return __compositemul!(y, A.maps, x, source, dest)
+end
+
+# number of rows that are required for `source` and `dest`, which swap roles after each map
+_workspace_rows(::Tuple{LinearMap}) = (0, 0)
+function _workspace_rows(maps::LinearMapTupleOrVector)
+    length(maps) == 1 && return (0, 0)
+    ndest, nsource = _workspace_rows(_tail(maps))
+    return (max(size(first(maps), 1), nsource), ndest)
+end
+
+_check_workspace(name, ::Nothing, sz) = nothing
+function _check_workspace(name, workspace, sz)
+    ndims(workspace) == length(sz) && all(size(workspace) .>= sz) && return nothing
+    throw(DimensionMismatch("array `$name` for intermediate results has size $(size(workspace)), but needs to have at least size $sz"))
+end
 
 __compositemul!(y, maps::Tuple{LinearMap}, x, source, dest) = _unsafe_mul!(y, first(maps), x)
 function __compositemul!(y, maps::LinearMapTupleOrVector, x, source, dest)
