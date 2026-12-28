@@ -92,8 +92,7 @@ function _withfunction(apply, At::TransposeFunctionMap)
     error("transpose not implemented for $A")
 end
 
-# check the result of an out-of-place function, which may be a number if m == 1
-_checklength(y::Number, m) = _checklength([y], m)
+# check the result of an out-of-place function
 function _checklength(y, m)
     length(y) == m ||
         throw(DimensionMismatch("function returned $(length(y)) elements, expected $m"))
@@ -109,6 +108,7 @@ for Typ in (FunctionMap, AdjointFunctionMap, TransposeFunctionMap)
             z = c ? conj(x) : x
             if MulStyle(A) === TwoArg()
                 y = _checklength(f(z), M)
+                y isa Number && return [c ? conj(y) : y] # if M == 1
             else
                 y = similar(x, promote_type(eltype(A), eltype(x)), M)
                 f(y, z)

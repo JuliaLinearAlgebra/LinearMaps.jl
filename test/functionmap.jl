@@ -157,6 +157,10 @@ end
     C = LinearMap{ComplexF64}(y -> conj(a) * y[1], x -> transpose(a) * x, 3, 1)
     @test C' * x ≈ [R * x]
     @test transpose(C) * x ≈ [conj(R * conj(x))]
+    y, x = zeros(ComplexF64, 1), rand(ComplexF64, 3)
+    alloc(y, L, x) = @allocated mul!(y, L, x)
+    alloc(y, L, x)
+    @test alloc(y, L, x) == 0
 end
 
 @testset "detection of mutating functions" begin
