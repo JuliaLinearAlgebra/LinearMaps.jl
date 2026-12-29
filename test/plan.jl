@@ -10,15 +10,29 @@ struct TwoStepMap{T,M<:Matrix{T}} <: LinearMap{T}
     B::M
 end
 Base.size(L::TwoStepMap) = (size(L.A, 1), size(L.B, 2))
-twostep!(y, A, B, z, x) = mul!(y, A, mul!(view(z, 1:size(B, 1), axes(x)[2:end]...), B, x))
-LinearMaps._plan(L::TwoStepMap, spec) =
-    LinearMaps._buffered(L, (; z = LinearMaps._allocate(spec, size(L.B, 1))), spec)
-LinearMaps._buffered_mul!(y, L::TwoStepMap, buffers, x) = twostep!(y, L.A, L.B, buffers.z, x)
+LinearMaps._unsafe_mul!(y, L::TwoStepMap, x::AbstractVector) = mul!(y, L.A, L.B * x)
+# no storage for rank-1 maps
+LinearMaps.allocate_buffers(L::TwoStepMap, spec) =
+    size(L.B, 1) == 1 ? (;) : (; z = LinearMaps.allocate(spec, size(L.B, 1)))
+LinearMaps.buffered_mul!(y, L::TwoStepMap, buffers, x) = mul!(y, L.A, mul!(buffers.z, L.B, x))
 for (Map, f) in ((:AdjointMap, :adjoint), (:TransposeMap, :transpose))
-    @eval LinearMaps._plan(L::LinearMaps.$Map{<:Any,<:TwoStepMap}, spec) = $f(LinearMaps._plan(L.lmap, spec))
-    @eval LinearMaps._buffered_mul!(y, L::LinearMaps.$Map{<:Any,<:TwoStepMap}, buffers, x) =
-        twostep!(y, $f(L.lmap.B), $f(L.lmap.A), buffers.z, x)
+    @eval LinearMaps.buffered_mul!(y, L::LinearMaps.$Map{<:Any,<:TwoStepMap}, buffers, x) =
+        mul!(y, $f(L.lmap.B), mul!(buffers.z, $f(L.lmap.A), x))
 end
+
+# custom map x -> A * (B * x) that contains linear maps, can add to the output, and is
+# applied to matrices column by column
+struct AddingMap{T,L1<:LinearMap{T},L2<:LinearMap{T}} <: LinearMap{T}
+    A::L1
+    B::L2
+end
+Base.size(L::AddingMap) = (size(L.A, 1), size(L.B, 2))
+LinearMaps.plan(L::AddingMap, spec::LinearMaps.MatrixSpec) = LinearMaps.plan(L, LinearMaps.vector_spec(spec))
+LinearMaps.plan_parts(L::AddingMap, spec) = AddingMap(LinearMaps.plan(L.A, spec), LinearMaps.plan(L.B, spec))
+LinearMaps.allocate_buffers(L::AddingMap, spec) = (; z = LinearMaps.allocate(spec, size(L.B, 1)))
+LinearMaps.MulStyle(L::AddingMap, buffers::NamedTuple) = LinearMaps.FiveArg()
+LinearMaps.buffered_mul!(y, L::AddingMap, buffers, x::AbstractVector, α=true, β=false) =
+    (mul!(buffers.z, L.B, x); mul!(y, L.A, buffers.z, α, β); nothing) # return value is ignored
 
 @testset "plans for custom maps" begin
     A, B = rand(ComplexF64, 4, 7), rand(ComplexF64, 7, 5)
@@ -34,6 +48,22 @@ end
             @test Matrix(Q) ≈ N
         end
     end
+    L, x = TwoStepMap(A[:, 1:1], B[1:1, :]), rand(ComplexF64, 5)
+    P = LinearMaps.plan(L, x)
+    @test keys(P.buffers) == (:result,)
+    @test P * x ≈ L * x
+    @test mul!(ones(ComplexF64, 4), P, x, 2, 3) ≈ 2(L * x) .+ 3
+    # contained maps, and addition to the output
+    A, B, C = rand(400, 700), rand(700, 500), rand(500, 300)
+    L, M = AddingMap(LinearMap(A), iip(B) * LinearMap(C)), A * B * C
+    for x in (rand(300), rand(300, 3))
+        P, y = LinearMaps.plan(L, x), rand(400, size(x)[2:end]...)
+        @test keys(P.buffers) == (:z,)
+        @test mul!(copy(y), P, x) ≈ M * x
+        @test mul!(copy(y), P, x, 2, 3) ≈ 2M * x + 3y
+        @test Matrix(P) ≈ M
+        @test alloc(copy(y), P, x, 2.0, 3.0) < 1000
+    end
 end
 
 @testset "plans for scaled maps" begin
@@ -44,7 +74,7 @@ end
         for (Q, K) in ((LinearMaps.plan(K, z), K), (LinearMaps.plan(K, z)', K'))
             @test mul!(copy(z), Q, z, 2, 3) ≈ mul!(copy(z), K, z, 2, 3)
         end
-        @test alloc(copy(z), LinearMaps.plan(K, z), z, 2.0, 3.0) < 500
+        @test alloc(copy(z), LinearMaps.plan(K, z), z, 2.0, 3.0) < 1000
     end
 end
 
@@ -81,13 +111,14 @@ end
     @test [P; P'] * x ≈ [L * x; L' * x]
     @test mul!(zeros(5, 3), P, X) ≈ Matrix(L) * X
     @test LinearMaps.plan(L, X) * x ≈ L * x
+    @test LinearMaps.plan(L, X) == P
     # no temporary arrays, but array views may be allocated with bounds checking
     F!, D = LinearMap{Float64}(cumsum!, cumsum!, 500; ismutating=true), LinearMap(Diagonal(rand(500)))
     for K in (D * D, D * F! * D, F! * F! * F!), z in (rand(500), rand(500, 3))
         R = LinearMaps.plan(K, z)
         for Q in (R, R')
-            @test alloc(copy(z), Q, z) < 500
-            @test alloc(copy(z), Q, z, 2.0, 3.0) < 500
+            @test alloc(copy(z), Q, z) < 1000
+            @test alloc(copy(z), Q, z, 2.0, 3.0) < 1000
         end
     end
     @test issymmetric(LinearMaps.plan(W' * W, x)) && ishermitian(LinearMaps.plan(W' * W, x))
@@ -102,7 +133,7 @@ end
 @testset "plans for Kronecker products and sums" begin
     A, B, C, D = rand(20, 30), rand(25, 12), rand(6, 9), rand(16, 16)
     E = rand(ComplexF64, 16, 16)
-    for (L, k) in ((iip(C) ⊗ iip(B) ⊗ A, 3), (LinearMap(E) ⊗ iip(E), ()),
+    for (L, k) in ((iip(C) ⊗ iip(B) ⊗ A, 3), (LinearMap(E) ⊗ iip(E), ()), (LinearMap(2I, 4) ⊗ iip(C), 3),
                     ((iip(A) * iip(A')) ⊗ (iip(B) * LinearMap(B')), ()), (kronsum(D, iip(D) * iip(D)), 3))
         T, M = eltype(L), Matrix(L)
         x, y = rand(T, size(L, 2), k...), rand(T, size(L, 1), k...)

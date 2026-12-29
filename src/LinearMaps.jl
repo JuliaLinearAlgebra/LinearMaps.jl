@@ -2,6 +2,11 @@ module LinearMaps
 
 export LinearMap, FunctionMap, FillMap, InverseMap
 export ⊗, squarekron, kronsum, ⊕, sumkronsum, khatrirao, facesplitting
+# extensible, but not exported
+if VERSION >= v"1.11"
+    eval(Expr(:public, :plan, :plan_parts, :allocate, :allocate_buffers, :adjoint_buffers,
+                       :buffered_mul!, :vector_spec, :MatrixSpec))
+end
 
 using LinearAlgebra
 using LinearAlgebra: AbstractQ
