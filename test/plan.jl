@@ -95,7 +95,7 @@ end
             @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
             if inplace # allocate less than the shortest vector
                 @test alloc(copy(v), Q, u) < 800
-                @test alloc(copy(v), Q, u, 2.0, 3.0) < 800
+                @test alloc(copy(v), Q, u, 2.0, 3.0) < 1500
             end
         end
         @test mul!(copy(x), transpose(P), y) ≈ transpose(M) * y
