@@ -148,4 +148,10 @@ end
         end
         @test mul!(copy(M), P, 2, 3, 4) ≈ 10M
     end
+    # adjoints of Khatri-Rao products of linear maps are not defined
+    M, x = Matrix(khatrirao(A, B)), rand(300)
+    for (F, G) in ((iip(A), B), (A, iip(B)), (LinearMap(A), LinearMap(B)))
+        @test mul!(ones(40), LinearMaps.plan(khatrirao(F, G), x), x, 2, 3) ≈ 2M * x .+ 3
+        @test mul!(ones(40), LinearMaps.plan(khatrirao(G, F), x), x) ≈ Matrix(khatrirao(G, F)) * x
+    end
 end

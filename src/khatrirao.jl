@@ -66,7 +66,11 @@ function _khatrimul!(y, K::KhatriRaoMap, x, α, β, storage = nothing)
 end
 _scalecolumns(::Nothing, A, D) = convert(Matrix, A * D)
 # copying is much faster than multiplying for sparse matrices
-_scalecolumns(storage, A, D) = rmul!(copyto!(_kronstorage(storage, storage, size(A)), A), D)
+_scalecolumns(storage::AbstractVector, A, D) = rmul!(copyto!(_kronstorage(storage, storage, size(A)), A), D)
+_scalecolumns(storage::AbstractVector, A::VecOrMatMap, D) = _scalecolumns(storage, A.lmap, D)
+_scalecolumns(storage::AbstractVector, A::LinearMap, D) =
+    _unsafe_mul!(_kronstorage(storage, storage, size(A)), A, D)
+
 function _khatrimul!(y, K::FaceSplittingMap, x, α, β, storage = nothing)
     A, B = K.maps
     Z = _kronstorage(storage, y, size(A))
