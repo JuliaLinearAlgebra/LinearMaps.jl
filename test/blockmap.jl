@@ -383,3 +383,35 @@ end
         @test alloc(Y, L, 3.0) < 1.5 * sizeof(Y)
     end
 end
+
+@testset "plans for block maps" begin
+    iip(M) = LinearMap{eltype(M)}((y, x) -> mul!(y, M, x), (y, x) -> mul!(y, M', x), size(M)...; ismutating=true)
+    oop(M) = LinearMap{eltype(M)}(x -> M * x, x -> M' * x, size(M)...; ismutating=false)
+    alloc(y, L, x, αβ...) = (mul!(y, L, x, αβ...); @allocated mul!(y, L, x, αβ...))
+    A, B, C, D = rand(200, 300), rand(200, 250), rand(400, 300), rand(400, 250)
+    E, F = rand(200, 300), rand(300, 300)
+    for (L, M) in (([iip(A) LinearMap(B); LinearMap(C) iip(D)], [A B; C D]),
+                   ([iip(E) * iip(F) iip(B)], [E * F B]),
+                   ([iip(A); oop(C)], [A; C]),
+                   (2iip(F) * [iip(A); iip(C[1:100, :])], 2F * [A; C[1:100, :]]),
+                   (cat(iip(A), LinearMap(B), iip(E) * iip(F); dims=(1, 2)), cat(A, B, E * F; dims=(1, 2)))),
+            k in ((), 3)
+        x, y = rand(size(L, 2), k...), rand(size(L, 1), k...)
+        P = LinearMaps.plan(L, x)
+        for (Q, K, N, u, v) in ((P, L, M, x, y), (P', L', M', y, x), (LinearMaps.plan(L', y), L', M', y, x))
+            @test mul!(copy(v), Q, u) ≈ N * u
+            @test mul!(copy(v), Q, u, 2, 0) ≈ 2N * u
+            @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
+            @test mul!(copy(v), K, u, 2, 3) ≈ 2N * u + 3v
+            for αβ in ((), (2.0, 3.0)) # less than any temporary array
+                any(B -> LinearMaps.MulStyle(B) === LinearMaps.TwoArg(), (L isa LinearMaps.BlockMap ? L.maps : ())) && continue
+                @test alloc(copy(v), Q, u, αβ...) < 2000
+            end
+        end
+        @test mul!(copy(x), transpose(P), y) ≈ transpose(M) * y
+        @test mul!(copy(M), P, 2, 3, 4) ≈ 10M
+    end
+    # no need for storage
+    L = [LinearMap(A) LinearMap(B)]
+    @test LinearMaps.plan(L, rand(550)) == L
+end

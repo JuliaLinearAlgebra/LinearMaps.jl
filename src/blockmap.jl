@@ -307,6 +307,12 @@ function _transblockmul!(y, A, x::Number, α, β, transform)
 end
 function _transblockmul!(y, A, x, α, β, transform)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    needs_storage = MulStyle(A) === ThreeArg() && (!iszero(β) || length(A.rows) > 1)
+    return needs_storage ?
+        __transblockmul!(y, A, x, α, β, transform, similar(y)) :
+        __transblockmul!(y, A, x, α, β, transform, nothing)
+end
+function __transblockmul!(y, A, x, α, β, transform, z)
     maps, xinds, yinds = A.maps, A.rowranges, A.colranges
     mapind = 0
     for (i, row) in enumerate(A.rows)
@@ -314,8 +320,9 @@ function _transblockmul!(y, A, x, α, β, transform)
         for _ in 1:row
             mapind += 1
             yrow = selectdim(y, 1, yinds[mapind])
+            zrow = isnothing(z) ? nothing : selectdim(z, 1, yinds[mapind])
             # the first block row of A fills all of y, subsequent ones are added
-            _unsafe_mul!(yrow, transform(maps[mapind]), xrow, α, i == 1 ? β : true)
+            _tilemul!(yrow, transform(maps[mapind]), xrow, α, i == 1 ? β : true, zrow)
         end
     end
     return y
@@ -423,8 +430,46 @@ function _blockscaling!(y, A, x::Number, α, β)
     return y
 end
 function _blockscaling!(y, A, x, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    return MulStyle(A) === ThreeArg() && !iszero(β) ?
+        __blockscaling!(y, A, x, α, β, similar(y)) :
+        __blockscaling!(y, A, x, α, β, nothing)
+end
+function __blockscaling!(y, A, x, α, β, z)
     for (yind, map, xind) in zip(A.rowranges, A.maps, A.colranges)
-        _unsafe_mul!(selectdim(y, 1, yind), map, selectdim(x, 1, xind), α, β)
+        zi = isnothing(z) ? nothing : selectdim(z, 1, yind)
+        _tilemul!(selectdim(y, 1, yind), map, selectdim(x, 1, xind), α, β, zi)
     end
     return y
 end
+
+############
+# plans, with storage for the action of one block, unless all blocks can add to the output
+############
+
+const BufferedBlockMap = BufferedMap{<:Any,<:Any,<:Any,<:Union{BlockMap,TransposeMap{<:Any,<:BlockMap},AdjointMap{<:Any,<:BlockMap}}}
+const BufferedBlockDiagonalMap = BufferedMap{<:Any,<:Any,<:Any,<:BlockDiagonalMap}
+MulStyle(::Union{BufferedBlockMap,BufferedBlockDiagonalMap}) = FiveArg()
+
+_plan(A::BlockMap{T}, spec) where {T} =
+    _plan_blocks(BlockMap{T}(map(L -> _plan(L, spec), A.maps), A.rows), spec)
+_plan(A::BlockDiagonalMap{T}, spec) where {T} =
+    _plan_blocks(BlockDiagonalMap{T}(map(L -> _plan(L, spec), A.maps)), spec)
+_plan(A::TransposeMap{<:Any,<:BlockMap}, spec) = transpose(_plan(A.lmap, spec))
+_plan(A::AdjointMap{<:Any,<:BlockMap}, spec) = adjoint(_plan(A.lmap, spec))
+_plan_blocks(A, spec) = MulStyle(A) === ThreeArg() ?
+    _buffered(A, (; block = _allocate(spec, maximum(size(A)))), spec) : A
+
+_buffered_mul!(y, A::BlockMap, buffers, x, α=true, β=false) =
+    __blockmul!(y, A, x, α, β, _viewlike(buffers.block, y))
+_buffered_mul!(y, A::TransposeMap{<:Any,<:BlockMap}, buffers, x, α=true, β=false) =
+    __transblockmul!(y, A.lmap, x, α, β, transpose, _viewlike(buffers.block, y))
+_buffered_mul!(y, A::AdjointMap{<:Any,<:BlockMap}, buffers, x, α=true, β=false) =
+    __transblockmul!(y, A.lmap, x, α, β, adjoint, _viewlike(buffers.block, y))
+_buffered_mul!(y, A::BlockDiagonalMap, buffers, x, α=true, β=false) =
+    __blockscaling!(y, A, x, α, β, _viewlike(buffers.block, y))
+
+_unsafe_mul!(Y, A::Union{BufferedBlockMap,BufferedBlockDiagonalMap}, s::Number) =
+    _unsafe_mul!(Y, A.map, s)
+_unsafe_mul!(Y, A::Union{BufferedBlockMap,BufferedBlockDiagonalMap}, s::Number, α, β) =
+    _unsafe_mul!(Y, A.map, s, α, β)
