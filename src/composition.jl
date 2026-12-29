@@ -215,6 +215,12 @@ function _intermediate(workspace, A, x)
     return z
 end
 
+# uninitialized dense array, of the same kind as `x` if that is dense
+function _similar(x, ::Type{T}, dims::Int...) where {T}
+    z = similar(x, T, dims)
+    return z isa DenseArray ? z : Array{T}(undef, dims)
+end
+
 # Products of function maps are applied to matrices column by column, and the vectors for
 # intermediate results are reused. Other maps are typically faster when applied to matrices.
 _iscolumnwise(::LinearMap) = false
@@ -225,25 +231,3 @@ function _usebuffers(A::CompositeMap{T}, x) where {T}
     # all intermediate results need to have the same eltype
     return all(L -> _iscolumnwise(L) && promote_type(eltype(L), eltype(x)) == S, A.maps)
 end
-
-# plan for matrix-vector multiplication, optionally with storage for the result
-function _columnwise_plan(A::CompositeMap{T}, x, ::Val{add}) where {T,add}
-    spec = StorageSpec{promote_type(T, eltype(x))}(x, ())
-    P = _buffered(A, _workspaces(A, spec), spec)
-    return add ? _addresult(P, spec) : P
-end
-
-function _workspaces(A::CompositeMap, spec)
-    nsource, ndest = _workspace_rows(A.maps)
-    return (; source = _allocate(spec, nsource), dest = _allocate(spec, ndest))
-end
-function _plan(A::CompositeMap{T}, spec) where {T}
-    B = CompositeMap{T}(map(L -> _plan(L, spec), A.maps))
-    return _buffered(B, _workspaces(B, spec), spec)
-end
-_buffered_mul!(y, A::CompositeMap, buffers, x) =
-    __compositemul!(y, A.maps, x, buffers.source, buffers.dest)
-# The intermediate results of A' have the same sizes as those of A, but in reverse order, so
-# the same storage can be used, beginning with the one for the last intermediate result of A
-_adjoint_buffers(A::CompositeMap, buffers) = isodd(length(A.maps)) ?
-    merge(buffers, (; source = buffers.dest, dest = buffers.source)) : buffers

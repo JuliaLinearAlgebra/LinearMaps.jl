@@ -107,9 +107,6 @@ _combine(As::LinearMapVector, Bs::LinearMapTuple) = Base.vect(As..., Bs...)
 _combine(As::LinearMapTuple, Bs::LinearMapVector) = Base.vect(As..., Bs...)
 _combine(As::LinearMapVector, Bs::LinearMapVector) = Base.vect(As..., Bs...)
 
-_reverse!(As::LinearMapTuple) = reverse(As)
-_reverse!(As::LinearMapVector) = reverse!(As)
-
 # The (internal) multiplication logic is as follows:
 #  - `*(A, x)` calls `mul!(y, A, x)` for appropriately-sized y
 #  - `mul!` checks consistency of the sizes, and calls `_unsafe_mul!`,
@@ -389,7 +386,7 @@ function _generic_map_mul!(Y, A, s::Number)
     @inbounds for (i, Yi) in zip(ax2, eachcol(Y))
         xi[i] = s
         mul!(Yi, A, xi)
-        xi[i] = zero(T)
+        fill!(xi, zero(T)) # A may have altered xi
     end
     return Y
 end
@@ -400,7 +397,7 @@ function _generic_map_mul!(Y, A, s::Number, α, β)
     @inbounds for (i, Yi) in zip(ax2, eachcol(Y))
         xi[i] = s
         mul!(Yi, A, xi, α, β)
-        xi[i] = zero(T)
+        fill!(xi, zero(T)) # A may have altered xi
     end
     return Y
 end
@@ -408,7 +405,6 @@ end
 include("transpose.jl") # transposing linear maps
 include("wrappedmap.jl") # wrap a matrix of linear map in a new type, thereby allowing to alter its properties
 include("left.jl") # left multiplication by a matrix/transpose or adjoint vector
-include("plan.jl") # linear maps with storage for intermediate results
 include("functionmap.jl") # using a function as linear map
 include("uniformscalingmap.jl") # the uniform scaling map, to be able to make linear combinations of LinearMap objects and multiples of I
 include("linearcombination.jl") # defining linear combinations of linear maps
@@ -421,6 +417,7 @@ include("fillmap.jl") # linear maps representing constantly filled matrices
 include("embeddedmap.jl") # embedded linear maps
 include("conversion.jl") # conversion of linear maps to matrices
 include("inversemap.jl")
+include("plan.jl") # linear maps with storage for intermediate results
 include("show.jl") # show methods for LinearMap objects
 include("getindex.jl") # getindex functionality
 include("trace.jl")
