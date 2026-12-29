@@ -7,7 +7,7 @@ struct LinearCombination{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
         for n in eachindex(maps)
             A = maps[n]
             axes(A) == ax || throw(DimensionMismatch("LinearCombination"))
-            @assert promote_type(T, eltype(A)) == T  "eltype $(eltype(A)) cannot be promoted to $T in LinearCombination constructor"
+            @assert promote_type(T, eltype(A)) == T  lazy"eltype $(eltype(A)) cannot be promoted to $T in LinearCombination constructor"
         end
         new{T, As}(maps)
     end
