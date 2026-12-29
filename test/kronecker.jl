@@ -274,3 +274,38 @@ end
         @test alloc(Y, L, X) <= 64
     end
 end
+
+@testset "plans for Kronecker products and sums" begin
+    iip(M) = LinearMap{eltype(M)}((y, x) -> mul!(y, M, x), (y, x) -> mul!(y, M', x), size(M)...; ismutating=true)
+    alloc(y, L, x, αβ...) = (mul!(y, L, x, αβ...); @allocated mul!(y, L, x, αβ...))
+    A, B, C, D = rand(20, 30), rand(25, 12), rand(6, 9), rand(16, 16)
+    E = rand(ComplexF64, 16, 16)
+    for (L, k) in ((iip(C) ⊗ iip(B) ⊗ A, 3), (LinearMap(E) ⊗ iip(E), ()),
+                    ((iip(A) * iip(A')) ⊗ (iip(B) * LinearMap(B')), ()), (kronsum(D, iip(D) * iip(D)), 3))
+        T, M = eltype(L), Matrix(L)
+        x, y = rand(T, size(L, 2), k...), rand(T, size(L, 1), k...)
+        P = LinearMaps.plan(L, x)
+        for (Q, N, u, v) in ((P, M, x, y), (P', M', y, x))
+            @test mul!(copy(v), Q, u) ≈ N * u
+            @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
+        end
+        @test mul!(copy(x'), y', P) ≈ y' * M
+        @test mul!(copy(x), transpose(P), y) ≈ transpose(M) * y
+    end
+    # no intermediate matrices, but views and reshaped arrays may be allocated
+    for L in (LinearMap(C) ⊗ B ⊗ A, (LinearMap(A) ⊗ B) * (LinearMap(A') ⊗ B'))
+        x, y = rand(size(L, 2), 3), rand(size(L, 1), 3)
+        P = LinearMaps.plan(L, x)
+        for (Q, K, u, v) in ((P, L, x, y), (P', L', y, x))
+            @test mul!(copy(v), Q, u, 2, 3) ≈ mul!(copy(v), K, u, 2, 3)
+            @test alloc(copy(v), Q, u) < 3000
+            @test alloc(copy(v), Q, u, 2.0, 3.0) < 3000
+        end
+    end
+    # mixed-product rule
+    u, v = rand(100, 1), rand(100, 1)
+    L = (LinearMap(u') ⊗ v') * (LinearMap(v) ⊗ u)
+    P = LinearMaps.plan(L, rand(1))
+    @test P.map isa LinearMaps.KroneckerMap
+    @test P * [2.0] ≈ L * [2.0]
+end

@@ -36,8 +36,8 @@ a compatible) element type and at most as many columns. The values in `x` are no
 is useful if a linear map is applied repeatedly, for instance in iterative solvers,
 preferably via `mul!`.
 
-This is implemented for products of linear maps, including the maps they consist of, and
-scalar multiples thereof. Other linear maps are returned unchanged.
+This is implemented for products and Kronecker products and sums of linear maps, including
+the maps they consist of, and scalar multiples thereof. Other linear maps are returned unchanged.
 
 If `x` is a matrix, the plan can also be multiplied by vectors. If `x` is a vector, the plan
 is applied to matrices column by column.
@@ -72,8 +72,12 @@ _plan(A::LinearMap, spec) = A
 
 # storage for the result of either A or A' for adding to the output, unless this is supported
 _addresult(A::LinearMap, spec) = A
-_addresult(A::BufferedMap, spec) = MulStyle(A) === FiveArg() ? A :
-    _buffered(A.map, merge(A.buffers, (; result = _allocate(spec, maximum(size(A))))), spec)
+function _addresult(A::BufferedMap{<:Any,S,N}, spec) where {S,N}
+    MulStyle(A) === FiveArg() && return A
+    n = maximum(size(A))
+    result = N == 1 ? _similar(spec.x, S, n) : _allocate(spec, n)
+    return BufferedMap{S,N}(A.map, merge(A.buffers, (; result)), A.ncols)
+end
 
 MulStyle(::BufferedMap) = ThreeArg()
 Base.size(A::BufferedMap) = size(A.map)

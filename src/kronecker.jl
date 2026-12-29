@@ -165,11 +165,11 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
 #################
 
 # Y = (A ⊗ B) * X, where X has k columns, using (A ⊗ B) * vec(Z) = vec(B * Z * transpose(A))
-@inline function _kronmul!(Y, A, B, X, k)
+@inline function _kronmul!(Y, A, B, X, k, storage = nothing)
     (ma, na), (mb, nb) = size(A), size(B)
     if !(eltype(A) <: RealOrComplex && eltype(B) <: RealOrComplex && eltype(X) <: RealOrComplex)
         # numbers may not commute: apply B first, and multiply by A from the left
-        temp = similar(Y, (mb, na * k))
+        temp = _kronstorage(storage, Y, (mb, na * k))
         _unsafe_mul!(temp, B, _reshape(X, (nb, na * k)))
         _rightmul!((Yj, Tj, A) -> _unsafe_mul!(transpose(Yj), A, transpose(Tj)), Y, temp, A, mb, k)
     elseif A isa UniformScalingMap
@@ -180,16 +180,20 @@ Base.:(==)(A::KroneckerMap, B::KroneckerMap) =
         isone(B.λ) || lmul!(B.λ, Y)
     # minimize intermediate memory allocation
     elseif nb * ma <= mb * na
-        temp = similar(Y, (nb, ma * k))
+        temp = _kronstorage(storage, Y, (nb, ma * k))
         _rightmul!(_mul_transpose!, temp, X, A, nb, k)
         _unsafe_mul!(_reshape(Y, (mb, ma * k)), B, temp)
     else
-        temp = similar(Y, (mb, na * k))
+        temp = _kronstorage(storage, Y, (mb, na * k))
         _unsafe_mul!(temp, B, _reshape(X, (nb, na * k)))
         _rightmul!(_mul_transpose!, Y, temp, A, mb, k)
     end
     return Y
 end
+
+_kronstorage(::Nothing, Y, dims) = similar(Y, dims)
+_kronstorage(storage, Y, dims) =
+    length(storage) == prod(dims) ? reshape(storage, dims) : reshape(view(storage, 1:prod(dims)), dims)
 
 # avoid allocating a new array if the shape is right already
 _reshape(X::AbstractArray, dims) = reshape(X, dims)
@@ -231,19 +235,22 @@ function _unsafe_mul!(y, L::KroneckerMap{<:Any,<:Tuple{VectorMap,VectorMap}}, x:
 end
 _unsafe_mul!(Y, L::KroneckerMap{<:Any,<:Tuple{VectorMap,Union{VectorMap,AdjOrTransVectorMap}}}, X::AbstractMatrix) =
     _generic_map_mul!(Y, L, X)
-function _unsafe_mul!(y, L::KroneckerMap, x::AbstractVector)
+_unsafe_mul!(y, L::KroneckerMap, x::AbstractVector) = _kronmul!(y, L, x)
+_unsafe_mul!(Y, L::KroneckerMap, X::AbstractMatrix) = _kronmul!(Y, L, X)
+function _kronmul!(y, L::KroneckerMap, x::AbstractVector, storage = nothing)
     require_one_based_indexing(y)
     length(L.maps) == 1 && return _unsafe_mul!(y, first(L.maps), x)
-    _kronmul!(y, _splitkron(L)..., x, 1)
-    return y
+    return _kronmul!(y, _splitkron(L)..., x, 1, storage)
 end
-function _unsafe_mul!(Y, L::KroneckerMap, X::AbstractMatrix)
+function _kronmul!(Y, L::KroneckerMap, X::AbstractMatrix, storage = nothing)
     require_one_based_indexing(Y)
     length(L.maps) == 1 && return _unsafe_mul!(Y, first(L.maps), X)
     if vec(Y) isa StridedVector && vec(X) isa StridedVector
-        _kronmul!(Y, _splitkron(L)..., X, size(X, 2))
+        _kronmul!(Y, _splitkron(L)..., X, size(X, 2), storage)
     else # reshaping prevents the use of BLAS, except for single columns
-        _generic_map_mul!(Y, L, X)
+        for (Xi, Yi) in zip(eachcol(X), eachcol(Y))
+            _kronmul!(Yi, L, Xi, storage)
+        end
     end
     return Y
 end
@@ -261,12 +268,13 @@ function _unsafe_mul!(y,
                         L::CompositeMap{T,<:Union{Tuple{KroneckerMap,Vararg{KroneckerMap}},AbstractVector{<:KroneckerMap}}},
                         x::AbstractVector) where {T}
     if _usemixedproduct(L)
-        factors = map(K -> K.maps, reverse(L.maps))
-        return _unsafe_mul!(y, KroneckerMap{T}(map(*, factors...)), x)
+        return _unsafe_mul!(y, _mixedproduct(L), x)
     else
         return invoke(_unsafe_mul!, Tuple{Any,CompositeMap,AbstractVector}, y, L, x)
     end
 end
+_mixedproduct(L::CompositeMap{T}) where {T} =
+    KroneckerMap{T}(map(*, map(K -> K.maps, reverse(L.maps))...))
 
 # The mixed-product rule is typically slower than applying one Kronecker product after the
 # other, unless this requires intermediate vectors much longer than the input and the output.
@@ -453,5 +461,56 @@ function _unsafe_mul!(y, L::KroneckerSumMap, x::AbstractVector)
         _unsafe_mul!(transpose(Y), A, transpose(X))
     end
     _unsafe_mul!(Y, B, X, true, true)
+    return y
+end
+
+############
+# plans
+############
+
+const KroneckerProducts = Union{Tuple{KroneckerMap,Vararg{KroneckerMap}},AbstractVector{<:KroneckerMap}}
+function _plan(L::CompositeMap{T,<:KroneckerProducts}, spec) where {T}
+    _usemixedproduct(L) && return _plan(_mixedproduct(L), spec)
+    return invoke(_plan, Tuple{CompositeMap,Any}, L, spec)
+end
+
+# Nested products of two maps, where the second one is the remaining product. The storage is
+# the smaller one of the two possible intermediate results, which is the same for A and A'.
+function _plan(L::KroneckerMap{T}, spec::StorageSpec{S}) where {T,S}
+    # adjoints are of a different type for noncommuting numbers
+    S <: RealOrComplex && length(L.maps) > 1 || return L
+    A, B = _splitkron(L)
+    (ma, na), (mb, nb) = size(A), size(B)
+    k = prod(spec.dims)
+    # B is applied to p * k columns, and transpose(A) to matrices with q rows
+    if A isa UniformScalingMap || B isa UniformScalingMap
+        p, q, n = ma, mb, 0
+    elseif nb * ma == mb * na # different order for A and A'
+        p, q, n = max(ma, na), max(mb, nb), nb * ma
+    else
+        p, q, n = nb * ma < mb * na ? (ma, nb, nb * ma) : (na, mb, mb * na)
+    end
+    P = KroneckerMap{T}((_plan(A, StorageSpec{S}(spec.x, (q,))), _plan(B, StorageSpec{S}(spec.x, (p * k,)))))
+    storage = _similar(spec.x, S, n * k)
+    return _buffered(P, (; storage), spec)
+end
+_plan(L::KroneckerMap{<:Any,<:Tuple{VectorMap,Union{VectorMap,AdjOrTransVectorMap}}}, spec::StorageSpec) = L
+_buffered_mul!(y, L::KroneckerMap, buffers, x) = _kronmul!(y, L, x, buffers.storage)
+
+# applied to matrices column by column, hence planned for vectors
+function _plan(L::KroneckerSumMap{T}, spec::StorageSpec{S}) where {T,S}
+    S <: RealOrComplex || return L
+    A, B = L.maps
+    a, b = size(A, 1), size(B, 1)
+    P = KroneckerSumMap{T}((_plan(A, StorageSpec{S}(spec.x, (b,))), _plan(B, StorageSpec{S}(spec.x, (a,)))))
+    vecspec = StorageSpec{S}(spec.x, ())
+    storage = _similar(spec.x, S, MulStyle(P.maps[2]) === ThreeArg() ? b : 0, a)
+    return _buffered(P, (; storage), vecspec)
+end
+function _buffered_mul!(y, L::KroneckerSumMap, buffers, x)
+    A, B = L.maps
+    X, Y = reshape(x, (size(B, 1), size(A, 1))), reshape(y, (size(B, 1), size(A, 1)))
+    _unsafe_mul!(Y, X, transpose(A))
+    muladd!(MulStyle(B), Y, B, X, true, buffers.storage)
     return y
 end
