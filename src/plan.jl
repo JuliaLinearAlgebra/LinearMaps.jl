@@ -1,3 +1,7 @@
+############################################################################################
+# generic types and methods
+############################################################################################
+
 # linear map with storage for intermediate results of element type `S`, which are vectors
 # (`N == 1`) or matrices with `ncols` columns (`N == 2`)
 struct BufferedMap{T,S,N,M<:LinearMap{T},B<:NamedTuple} <: LinearMap{T}
@@ -20,12 +24,6 @@ _buffered(A::LinearMap, buffers, ::StorageSpec{S,<:Any,0}) where {S} =
     BufferedMap{S,1}(A, buffers, 1)
 _buffered(A::LinearMap, buffers, spec::StorageSpec{S,<:Any,1}) where {S} =
     BufferedMap{S,2}(A, buffers, first(spec.dims))
-
-# uninitialized dense array, of the same kind as `x` if that is dense
-function _similar(x, ::Type{T}, dims::Int...) where {T}
-    z = similar(x, T, dims)
-    return z isa DenseArray ? z : Array{T}(undef, dims)
-end
 
 """
     LinearMaps.plan(A::LinearMap, x::AbstractVecOrMat)
@@ -93,9 +91,9 @@ _adjoint_buffers(A, buffers) = buffers
 
 function _check_plan(A::BufferedMap{<:Any,S,N}, x) where {S,N}
     promote_type(S, eltype(x)) == S ||
-        throw(ArgumentError("plan for element type $S can't be applied to array with element type $(eltype(x))"))
+        throw(ArgumentError(lazy"plan for element type $S can't be applied to array with element type $(eltype(x))"))
     N == 1 || size(x, 2) <= A.ncols ||
-        throw(DimensionMismatch("plan for $(A.ncols) columns can't be applied to array with $(size(x, 2)) columns"))
+        throw(DimensionMismatch(lazy"plan for $(A.ncols) columns can't be applied to array with $(size(x, 2)) columns"))
     return nothing
 end
 
@@ -121,5 +119,90 @@ function _buffered_mul!(y, A, buffers, x, α, β)
     z = haskey(buffers, :result) ? _viewlike(buffers.result, y) : similar(y)
     _buffered_mul!(z, A, buffers, x)
     y .= y .* β .+ z .* α
+    return y
+end
+
+############################################################################################
+# ScaledMap
+############################################################################################
+
+for f in (:_plan, :_addresult)
+    @eval $f(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, $f(A.lmap, spec))
+end
+
+############################################################################################
+# CompositeMap
+############################################################################################
+
+# plan for matrix-vector multiplication, optionally with storage for the result
+function _columnwise_plan(A::CompositeMap{T}, x, ::Val{add}) where {T,add}
+    spec = StorageSpec{promote_type(T, eltype(x))}(x, ())
+    P = _buffered(A, _workspaces(A, spec), spec)
+    return add ? _addresult(P, spec) : P
+end
+
+function _workspaces(A::CompositeMap, spec)
+    nsource, ndest = _workspace_rows(A.maps)
+    return (; source = _allocate(spec, nsource), dest = _allocate(spec, ndest))
+end
+function _plan(A::CompositeMap{T}, spec) where {T}
+    B = CompositeMap{T}(map(L -> _plan(L, spec), A.maps))
+    return _buffered(B, _workspaces(B, spec), spec)
+end
+_buffered_mul!(y, A::CompositeMap, buffers, x) =
+    __compositemul!(y, A.maps, x, buffers.source, buffers.dest)
+# The intermediate results of A' have the same sizes as those of A, but in reverse order, so
+# the same storage can be used, beginning with the one for the last intermediate result of A
+_adjoint_buffers(A::CompositeMap, buffers) = isodd(length(A.maps)) ?
+    merge(buffers, (; source = buffers.dest, dest = buffers.source)) : buffers
+
+############################################################################################
+# KroneckerMap and KroneckerSumMap
+############################################################################################
+
+const KroneckerProducts = Union{Tuple{KroneckerMap,Vararg{KroneckerMap}},AbstractVector{<:KroneckerMap}}
+function _plan(L::CompositeMap{T,<:KroneckerProducts}, spec) where {T}
+    _usemixedproduct(L) && return _plan(_mixedproduct(L), spec)
+    return invoke(_plan, Tuple{CompositeMap,Any}, L, spec)
+end
+
+# Nested products of two maps, where the second one is the remaining product. The storage is
+# the smaller one of the two possible intermediate results, which is the same for A and A'.
+function _plan(L::KroneckerMap{T}, spec::StorageSpec{S}) where {T,S}
+    # adjoints are of a different type for noncommuting numbers
+    S <: RealOrComplex && length(L.maps) > 1 || return L
+    A, B = _splitkron(L)
+    (ma, na), (mb, nb) = size(A), size(B)
+    k = prod(spec.dims)
+    # B is applied to p * k columns, and transpose(A) to matrices with q rows
+    if A isa UniformScalingMap || B isa UniformScalingMap
+        p, q, n = ma, mb, 0
+    elseif nb * ma == mb * na # different order for A and A'
+        p, q, n = max(ma, na), max(mb, nb), nb * ma
+    else
+        p, q, n = nb * ma < mb * na ? (ma, nb, nb * ma) : (na, mb, mb * na)
+    end
+    P = KroneckerMap{T}((_plan(A, StorageSpec{S}(spec.x, (q,))), _plan(B, StorageSpec{S}(spec.x, (p * k,)))))
+    storage = _similar(spec.x, S, n * k)
+    return _buffered(P, (; storage), spec)
+end
+_plan(L::KroneckerMap{<:Any,<:Tuple{VectorMap,Union{VectorMap,AdjOrTransVectorMap}}}, spec::StorageSpec) = L
+_buffered_mul!(y, L::KroneckerMap, buffers, x) = _kronmul!(y, L, x, buffers.storage)
+
+# applied to matrices column by column, hence planned for vectors
+function _plan(L::KroneckerSumMap{T}, spec::StorageSpec{S}) where {T,S}
+    S <: RealOrComplex || return L
+    A, B = L.maps
+    a, b = size(A, 1), size(B, 1)
+    P = KroneckerSumMap{T}((_plan(A, StorageSpec{S}(spec.x, (b,))), _plan(B, StorageSpec{S}(spec.x, (a,)))))
+    vecspec = StorageSpec{S}(spec.x, ())
+    storage = _similar(spec.x, S, MulStyle(P.maps[2]) === ThreeArg() ? b : 0, a)
+    return _buffered(P, (; storage), vecspec)
+end
+function _buffered_mul!(y, L::KroneckerSumMap, buffers, x)
+    A, B = L.maps
+    X, Y = reshape(x, (size(B, 1), size(A, 1))), reshape(y, (size(B, 1), size(A, 1)))
+    _unsafe_mul!(Y, X, transpose(A))
+    muladd!(MulStyle(B), Y, B, X, true, buffers.storage)
     return y
 end
