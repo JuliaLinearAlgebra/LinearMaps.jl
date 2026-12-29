@@ -291,109 +291,116 @@ LinearMaps._getindex(A::MyFillMap, ::Integer, J::Base.Slice) = fill(A.λ, axes(J
 # Note that in `Base.getindex` `Colon`s are converted to `Base.Slice` via
 # `Base.to_indices`, thus the dispatch must be on `Base.Slice` rather than on `Colon`.
 
-# ## Planned multiplication
+# ## [Planned multiplication](@id planned_multiplication)
 
 # If the multiplication by your custom map requires storage for intermediate results, you can
-# support [`LinearMaps.plan`](@ref), which allocates this storage only once. Without any further
-# definitions, `LinearMaps.plan(A, x)` only allocates storage for the product that is needed for
-# `mul!(y, A, x, α, β)` with nonzero `β`, unless your map does not benefit from this according to
-# its `MulStyle`.
+# support [`LinearMaps.plan`](@ref), which allocates this storage only once. This is optional.
+# Typically, two methods are sufficient. They answer the questions which arrays are needed, and
+# how to multiply using them. Consider a map that acts like `x -> A * (B * x)`:
+
+struct TwoStepMap{T,M<:AbstractMatrix{T}} <: LinearMaps.LinearMap{T}
+    A::M
+    B::M
+end
+Base.size(L::TwoStepMap) = (size(L.A, 1), size(L.B, 2))
+LinearMaps._unsafe_mul!(y, L::TwoStepMap, x::AbstractVector) = mul!(y, L.A, L.B * x)
+
+## which arrays are needed?
+LinearMaps.allocate_buffers(L::TwoStepMap, spec) = (; z = LinearMaps.allocate(spec, size(L.B, 1)))
+## how to multiply?
+function LinearMaps.buffered_mul!(y, L::TwoStepMap, buffers, x)
+    mul!(buffers.z, L.B, x)
+    mul!(y, L.A, buffers.z)
+end
+
+# The rest is taken care of. In particular, the plan can add to the output, i.e., it supports
+# the 5-arg `mul!`:
+
+L = TwoStepMap(rand(100, 200), rand(200, 100))
+P = LinearMaps.plan(L, rand(100))
+x, y = rand(100), rand(100)
+mul!(copy(y), P, x, 2, 3) ≈ 2 * (L * x) + 3 * y
+
+#-
+
+@benchmark mul!($(copy(y)), $L, $x)
+
+#-
+
+@benchmark mul!($(copy(y)), $P, $x)
+
+# ### Storage: `allocate_buffers`
 #
-# We explain the required methods by means of the built-in `CompositeMap`, which represents
-# products of linear maps. To compute `y = A*B*C*x`, two arrays are sufficient for any number of
-# maps: they are used alternately as the `source` and the destination (`dest`) of a map. For a
-# custom type, extend the functions below as `LinearMaps._plan` etc.
+# * The buffers are returned as a `NamedTuple` with names of your choice, except for `result`,
+#   which is reserved. If no storage is needed, return `(;)`, which is the default.
+# * `spec` describes the array that the plan is made for. `LinearMaps.allocate(spec, n)` returns
+#   storage with `n` rows. The array type is the one of `similar(x)`, so for a GPU array `x`, the
+#   storage is allocated on the GPU as well. Avoid `zeros` or `Vector{T}(undef, n)`.
+# * The storage must be large enough for multiplication by both `A` and `A'`.
 #
-# ### Required: `_plan` and `_buffered_mul!`
+# ### Multiplication: `buffered_mul!`
 #
-# The first method allocates the storage:
+# * Sizes and element types have been checked before, and the return value is ignored.
+# * `x` is a vector or a matrix. The buffers are passed accordingly, i.e., as vectors or as
+#   matrices with the same number of columns as `x`.
+# * The buffers contain arbitrary values from previous multiplications.
 #
-# ```julia
-# function _plan(A::CompositeMap{T}, spec) where {T}
-#     # 1. plan the maps that A consists of
-#     B = CompositeMap{T}(map(L -> _plan(L, spec), A.maps))
-#     # 2. allocate the storage
-#     nsource, ndest = _workspace_rows(B.maps)
-#     buffers = (; source = _allocate(spec, nsource), dest = _allocate(spec, ndest))
-#     # 3. combine both
-#     return _buffered(B, buffers, spec)
-# end
-# ```
-#
-# 1. Contained maps may need storage themselves, so they are replaced by their plans. If your
-#    map does not contain other maps, skip this step. The `eltype` of the map must not change.
-# 2. `spec` describes the array that the plan is made for. `_allocate(spec, n)` returns an
-#    uninitialized array with `n` rows and a suitable element type: a vector if the plan is made
-#    for a vector, and a matrix with as many columns if it is made for a matrix.
-# 3. `_buffered(B, buffers, spec)` returns the plan, a `LinearMaps.BufferedMap`. The `buffers`
-#    are a `NamedTuple` with names of your choice, except for `result`, which is reserved.
-#
-# If it turns out that no storage is needed, simply return the map (with planned contained
-# maps) instead of calling `_buffered`.
-#
-# The second method is the multiplication kernel, which corresponds to the 3-arg
-# `_unsafe_mul!`, but additionally receives the `buffers`:
-#
-# ```julia
-# _buffered_mul!(y, A::CompositeMap, buffers, x) =
-#     __compositemul!(y, A.maps, x, buffers.source, buffers.dest)
-# ```
-#
-# Here, `A` is the map that was passed to `_buffered`, not the plan. Sizes and element types have
-# been checked before. When you write this method, note the following:
-#
-# * `x` is a vector or a matrix. It may have fewer columns than the storage, and it may be a
-#   vector even if the storage consists of matrices. Therefore, use a `view` of the required
-#   size, like `z = view(buffers.source, 1:n, axes(x)[2:end]...)`. If the intermediate result has
-#   the same size as `y`, `LinearMaps._viewlike(buffers.source, y)` does this for you.
-# * The storage contains arbitrary values from previous multiplications.
-# * Apply contained maps by `LinearMaps._unsafe_mul!(z, B, x)`, which uses their own storage.
-#
-# ### Adjoints and transposes
-#
-# `P'` for a plan `P` wraps the adjoint of the map and *shares* the storage with `P`. So, the
-# storage must be large enough for both directions. For products, this holds automatically: the
-# intermediate results of `(A*B*C)' = C'*B'*A'` have the same sizes as those of `A*B*C`, but in
-# reverse order. Otherwise, allocate the maximum of both sizes.
-#
-# If the two directions use the storage in different roles, it can be rearranged. The first
-# intermediate result of a product is stored in `source`, the second one in `dest`, and so on.
-# Multiplication by `A'` begins with the size of the last intermediate result of `A`. For an odd
-# number of maps, that one is stored in `dest`, so `source` and `dest` need to be swapped:
+# If your method supports only vectors, make sure that matrices are multiplied column by column:
 #
 # ```julia
-# _adjoint_buffers(A::CompositeMap, buffers) = isodd(length(A.maps)) ?
-#     merge(buffers, (; source = buffers.dest, dest = buffers.source)) : buffers
+# LinearMaps.plan(A::MyMap, spec::LinearMaps.MatrixSpec) =
+#     LinearMaps.plan(A, LinearMaps.vector_spec(spec))
 # ```
 #
-# By default, `_adjoint_buffers` returns `buffers`.
+# ### Maps that consist of other linear maps: `plan_parts`
 #
-# The adjoint of a `CompositeMap` is again a `CompositeMap` (see "Path 2" above), so there is
-# nothing else to do. If adjoints of your map type `MyMap` are of type `AdjointMap` ("Path 1"),
-# you also need the following method, and the same for `TransposeMap`:
+# If your map contains other linear maps, these may need storage themselves. Return your map
+# with these maps replaced by their plans. For instance, products of linear maps are of type
+# `CompositeMap`, for which this method reads:
 #
 # ```julia
-# LinearMaps._buffered_mul!(y, A::LinearMaps.AdjointMap{<:Any,<:MyMap}, buffers, x) = ...
+# plan_parts(A::CompositeMap{T}, spec) where {T} =
+#     CompositeMap{T}(map(L -> plan(L, spec), A.maps))
 # ```
 #
-# ### Optional: multiply-and-add
+# The result is what `allocate_buffers` and `buffered_mul!` receive as `A`. The `eltype` must not
+# change.
 #
-# By default, plans have the `MulStyle` `ThreeArg()`. For `mul!(y, P, x, α, β)` with nonzero `β`,
-# the product is stored in an additional array `result`, which is allocated by `plan`
-# automatically. If your map can add to `y` without this array, declare this for its plans and
-# provide a kernel with 5 arguments:
+# ### Adjoints and transposes: `adjoint_buffers`
+#
+# `P'` for a plan `P` *shares* the storage with `P`. If adjoints of your map are of type
+# `AdjointMap` ("Path 1" above), provide a method for them, and similarly for `TransposeMap`:
 #
 # ```julia
-# LinearMaps.MulStyle(::LinearMaps.BufferedMap{<:Any,<:Any,<:Any,<:MyMap}) = LinearMaps.FiveArg()
-# LinearMaps._buffered_mul!(y, A::MyMap, buffers, x, α, β) = ...
+# LinearMaps.buffered_mul!(y, A::LinearMaps.AdjointMap{<:Any,<:MyMap}, buffers, x) = ...
 # ```
 #
-# The kernel with 3 arguments is still required. `α` is never zero here, but `β` may be, in
-# which case `y` must be overwritten.
+# If the adjoint uses the storage in different roles, it can be rearranged. In a `CompositeMap`,
+# two arrays are used alternately as the `source` and the destination (`dest`) of a map. The
+# intermediate results of `A'` have the same sizes as those of `A`, but in reverse order. For an
+# odd number of maps, the last one is stored in `dest`, so both arrays need to be swapped:
 #
-# ### Example
+# ```julia
+# adjoint_buffers(A::CompositeMap, buffers) = isodd(length(A.maps)) ?
+#     (; source = buffers.dest, dest = buffers.source) : buffers
+# ```
 #
-# Let us compare a product of in-place maps with its plan:
+# ### Adding to the output
+#
+# By default, `mul!(y, P, x, α, β)` with nonzero `β` stores the product in an additional array,
+# which is allocated by `plan` automatically. If your map can add to `y` without this array,
+# declare this and provide a method with 5 arguments, besides the one with 3 arguments:
+#
+# ```julia
+# LinearMaps.MulStyle(::MyMap, buffers::NamedTuple) = LinearMaps.FiveArg()
+# LinearMaps.buffered_mul!(y, A::MyMap, buffers, x, α, β) = ...
+# ```
+#
+# `α` is never zero here, but `β` may be, in which case `y` must be overwritten.
+#
+# ### Built-in maps
+#
+# Built-in maps are planned in the same way, for instance products of in-place maps:
 
 B = LinearMap(cumsum!, 1000; ismutating=true)
 C = B * B * B
