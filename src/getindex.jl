@@ -53,7 +53,7 @@ function _getindex(A::LinearMap, i::Integer, ::Base.Slice)
         return vec(unitvec(A, 1, i)'A)
     catch e
         e isa InterruptException && rethrow()
-        error("horizontal slicing A[$i,:] requires the adjoint of $(typeof(A)) to be defined")
+        error(lazy"horizontal slicing A[$i,:] requires the adjoint of $(typeof(A)) to be defined")
     end
 end
 _getindex(A::LinearMap, ::Base.Slice, ::Base.Slice) = convert(AbstractMatrix, A)
@@ -68,7 +68,7 @@ function __getindex(A, I, J)
             _fillbyrows!(dest, A, I, J)
         catch e
             e isa InterruptException && rethrow()
-            error("wide slicing A[I,J] with length(I) <= length(J) requires the adjoint of $(typeof(A)) to be defined")
+            error(lazy"wide slicing A[I,J] with length(I) <= length(J) requires the adjoint of $(typeof(A)) to be defined")
         end
     else
         _fillbycols!(dest, A, I, J)

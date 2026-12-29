@@ -93,7 +93,7 @@ using BenchmarkTools
 # the `MulStyle` trait, whose default is `ThreeArg()`, to `FiveArg()`. The corresponding
 # implementation should then be provided with a 5-argument `LinearMaps._unsafe_mul!`.
 
-LinearMaps.MulStyle(A::MyFillMap) = FiveArg()
+LinearMaps.MulStyle(A::MyFillMap) = LinearMaps.FiveArg()
 
 function LinearMaps._unsafe_mul!(y, A::MyFillMap, x::AbstractVector, α, β)
     if iszero(α)
@@ -290,3 +290,121 @@ LinearMaps._getindex(A::MyFillMap, ::Integer, J::Base.Slice) = fill(A.λ, axes(J
 
 # Note that in `Base.getindex` `Colon`s are converted to `Base.Slice` via
 # `Base.to_indices`, thus the dispatch must be on `Base.Slice` rather than on `Colon`.
+
+# ## Planned multiplication
+
+# If the multiplication by your custom map requires storage for intermediate results, you can
+# support [`LinearMaps.plan`](@ref), which allocates this storage only once. Without any further
+# definitions, `LinearMaps.plan(A, x)` returns `A` itself, so this is optional.
+#
+# We explain the required methods by means of the built-in `CompositeMap`, which represents
+# products of linear maps. To compute `y = A*B*C*x`, two arrays are sufficient for any number of
+# maps: they are used alternately as the `source` and the destination (`dest`) of a map. For a
+# custom type, extend the functions below as `LinearMaps._plan` etc.
+#
+# ### Required: `_plan` and `_buffered_mul!`
+#
+# The first method allocates the storage:
+#
+# ```julia
+# function _plan(A::CompositeMap{T}, spec) where {T}
+#     # 1. plan the maps that A consists of
+#     B = CompositeMap{T}(map(L -> _plan(L, spec), A.maps))
+#     # 2. allocate the storage
+#     nsource, ndest = _workspace_rows(B.maps)
+#     buffers = (; source = _allocate(spec, nsource), dest = _allocate(spec, ndest))
+#     # 3. combine both
+#     return _buffered(B, buffers, spec)
+# end
+# ```
+#
+# 1. Contained maps may need storage themselves, so they are replaced by their plans. If your
+#    map does not contain other maps, skip this step. The `eltype` of the map must not change.
+# 2. `spec` describes the array that the plan is made for. `_allocate(spec, n)` returns an
+#    uninitialized array with `n` rows and a suitable element type: a vector if the plan is made
+#    for a vector, and a matrix with as many columns if it is made for a matrix.
+# 3. `_buffered(B, buffers, spec)` returns the plan, a `LinearMaps.BufferedMap`. The `buffers`
+#    are a `NamedTuple` with names of your choice, except for `result`, which is reserved.
+#
+# If it turns out that no storage is needed, simply return the map (with planned contained
+# maps) instead of calling `_buffered`.
+#
+# The second method is the multiplication kernel, which corresponds to the 3-arg
+# `_unsafe_mul!`, but additionally receives the `buffers`:
+#
+# ```julia
+# _buffered_mul!(y, A::CompositeMap, buffers, x) =
+#     __compositemul!(y, A.maps, x, buffers.source, buffers.dest)
+# ```
+#
+# Here, `A` is the map that was passed to `_buffered`, not the plan. Sizes and element types have
+# been checked before. When you write this method, note the following:
+#
+# * `x` is a vector or a matrix. It may have fewer columns than the storage, and it may be a
+#   vector even if the storage consists of matrices. Therefore, use a `view` of the required
+#   size, like `z = view(buffers.source, 1:n, axes(x)[2:end]...)`. If the intermediate result has
+#   the same size as `y`, `LinearMaps._viewlike(buffers.source, y)` does this for you.
+# * The storage contains arbitrary values from previous multiplications.
+# * Apply contained maps by `LinearMaps._unsafe_mul!(z, B, x)`, which uses their own storage.
+#
+# ### Adjoints and transposes
+#
+# `P'` for a plan `P` wraps the adjoint of the map and *shares* the storage with `P`. So, the
+# storage must be large enough for both directions. For products, this holds automatically: the
+# intermediate results of `(A*B*C)' = C'*B'*A'` have the same sizes as those of `A*B*C`, but in
+# reverse order. Otherwise, allocate the maximum of both sizes.
+#
+# If the two directions use the storage in different roles, it can be rearranged. The first
+# intermediate result of a product is stored in `source`, the second one in `dest`, and so on.
+# Multiplication by `A'` begins with the size of the last intermediate result of `A`. For an odd
+# number of maps, that one is stored in `dest`, so `source` and `dest` need to be swapped:
+#
+# ```julia
+# _adjoint_buffers(A::CompositeMap, buffers) = isodd(length(A.maps)) ?
+#     merge(buffers, (; source = buffers.dest, dest = buffers.source)) : buffers
+# ```
+#
+# By default, `_adjoint_buffers` returns `buffers`.
+#
+# The adjoint of a `CompositeMap` is again a `CompositeMap` (see "Path 2" above), so there is
+# nothing else to do. If adjoints of your map type `MyMap` are of type `AdjointMap` ("Path 1"),
+# you also need the following methods, and the same for `TransposeMap`:
+#
+# ```julia
+# LinearMaps._plan(A::LinearMaps.AdjointMap{<:Any,<:MyMap}, spec) =
+#     adjoint(LinearMaps._plan(A.lmap, spec))
+# LinearMaps._buffered_mul!(y, A::LinearMaps.AdjointMap{<:Any,<:MyMap}, buffers, x) = ...
+# ```
+#
+# ### Optional: multiply-and-add
+#
+# By default, plans have the `MulStyle` `ThreeArg()`. For `mul!(y, P, x, α, β)` with nonzero `β`,
+# the product is stored in an additional array `result`, which is allocated by `plan`
+# automatically. If your map can add to `y` without this array, declare this for its plans and
+# provide a kernel with 5 arguments:
+#
+# ```julia
+# LinearMaps.MulStyle(::LinearMaps.BufferedMap{<:Any,<:Any,<:Any,<:MyMap}) = LinearMaps.FiveArg()
+# LinearMaps._buffered_mul!(y, A::MyMap, buffers, x, α, β) = ...
+# ```
+#
+# The kernel with 3 arguments is still required. `α` is never zero here, but `β` may be, in
+# which case `y` must be overwritten.
+#
+# ### Example
+#
+# Let us compare a product of in-place maps with its plan:
+
+B = LinearMap(cumsum!, 1000; ismutating=true)
+C = B * B * B
+x = rand(1000)
+P = LinearMaps.plan(C, x)
+P * x ≈ C * x
+
+#-
+
+@benchmark mul!($(similar(x)), $C, $x)
+
+#-
+
+@benchmark mul!($(similar(x)), $P, $x)

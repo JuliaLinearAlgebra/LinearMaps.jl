@@ -53,7 +53,7 @@ Base.:(==)(A::LinearMap, B::AdjointMap)      = ishermitian(A) && B.lmap == A
 for (Typ, prop, text) in ((AdjointMap, ishermitian, "adjoint"), (TransposeMap, issymmetric, "transpose"))
     @eval _unsafe_mul!(y, A::$Typ, x::AbstractVector) =
         $prop(A.lmap) ?
-            _unsafe_mul!(y, A.lmap, x) : error($text * " not implemented for $(A.lmap)")
+            _unsafe_mul!(y, A.lmap, x) : error(LazyString($text, " not implemented for ", A.lmap))
     @eval _unsafe_mul!(y, A::$Typ, x::AbstractVector, α, β) =
         $prop(A.lmap) ?
             _unsafe_mul!(y, A.lmap, x, α, β) : _generic_map_mul!(y, A, x, α, β)
