@@ -34,6 +34,7 @@ end
             @test Matrix(Q) ≈ N
         end
     end
+end
 
 @testset "plans for block maps" begin
     A, B, C, D = rand(200, 300), rand(200, 250), rand(400, 300), rand(400, 250)
