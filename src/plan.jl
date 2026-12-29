@@ -75,9 +75,12 @@ end
 
 # plan without storage for the result, which is not needed if A is part of another map
 _plan(A::LinearMap, spec) = A
+_plan(A::TransposeMap, spec) = transpose(_plan(A.lmap, spec))
+_plan(A::AdjointMap, spec) = adjoint(_plan(A.lmap, spec))
 
 # storage for the result of either A or A' for adding to the output, unless this is supported
-_addresult(A::LinearMap, spec) = A
+_addresult(A::LinearMap, spec) =
+    MulStyle(A) === ThreeArg() ? _addresult(_buffered(A, (;), spec), spec) : A
 function _addresult(A::BufferedMap{<:Any,S,N}, spec) where {S,N}
     MulStyle(A) === FiveArg() && return A
     n = maximum(size(A))
@@ -119,6 +122,8 @@ for (Map, Arr) in ((:BufferedMap, AbstractVector), (:(BufferedMap{<:Any,<:Any,2}
         return _buffered_mul!(y, A.map, A.buffers, x, α, β)
     end
 end
+# maps that only have storage for the result
+_buffered_mul!(y, A, buffers, x) = _unsafe_mul!(y, A, x)
 function _buffered_mul!(y, A, buffers, x, α, β)
     if iszero(β)
         _buffered_mul!(y, A, buffers, x)
@@ -134,11 +139,15 @@ _buffered_mul!(y, Ac::ConjugateMap, buffers, x) =
     conj!(_buffered_mul!(y, Ac.lmap.lmap, buffers, conj(x)))
 
 ############################################################################################
-# ScaledMap
+# ScaledMap, WrappedMap and EmbeddedMap, which forward to the map they contain
 ############################################################################################
 
 for f in (:_plan, :_addresult)
     @eval $f(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, $f(A.lmap, spec))
+    @eval $f(A::WrappedMap{T,<:LinearMap}, spec) where {T} =
+        WrappedMap{T}($f(A.lmap, spec); issymmetric = A._issymmetric,
+                        ishermitian = A._ishermitian, isposdef = A._isposdef)
+    @eval $f(A::EmbeddedMap, spec) = EmbeddedMap($f(A.lmap, spec), A.dims, A.rows, A.cols)
 end
 
 ############################################################################################

@@ -295,7 +295,9 @@ LinearMaps._getindex(A::MyFillMap, ::Integer, J::Base.Slice) = fill(A.λ, axes(J
 
 # If the multiplication by your custom map requires storage for intermediate results, you can
 # support [`LinearMaps.plan`](@ref), which allocates this storage only once. Without any further
-# definitions, `LinearMaps.plan(A, x)` returns `A` itself, so this is optional.
+# definitions, `LinearMaps.plan(A, x)` only allocates storage for the product that is needed for
+# `mul!(y, A, x, α, β)` with nonzero `β`, unless your map does not benefit from this according to
+# its `MulStyle`.
 #
 # We explain the required methods by means of the built-in `CompositeMap`, which represents
 # products of linear maps. To compute `y = A*B*C*x`, two arrays are sufficient for any number of
@@ -368,11 +370,9 @@ LinearMaps._getindex(A::MyFillMap, ::Integer, J::Base.Slice) = fill(A.λ, axes(J
 #
 # The adjoint of a `CompositeMap` is again a `CompositeMap` (see "Path 2" above), so there is
 # nothing else to do. If adjoints of your map type `MyMap` are of type `AdjointMap` ("Path 1"),
-# you also need the following methods, and the same for `TransposeMap`:
+# you also need the following method, and the same for `TransposeMap`:
 #
 # ```julia
-# LinearMaps._plan(A::LinearMaps.AdjointMap{<:Any,<:MyMap}, spec) =
-#     adjoint(LinearMaps._plan(A.lmap, spec))
 # LinearMaps._buffered_mul!(y, A::LinearMaps.AdjointMap{<:Any,<:MyMap}, buffers, x) = ...
 # ```
 #

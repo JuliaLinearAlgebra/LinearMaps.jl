@@ -4,6 +4,33 @@ iip(M) = LinearMap{eltype(M)}((y, x) -> mul!(y, M, x), (y, x) -> mul!(y, M', x),
 oop(M) = LinearMap{eltype(M)}(x -> M * x, x -> M' * x, size(M)...; ismutating=false)
 alloc(y, L, x, αβ...) = (mul!(y, L, x, αβ...); @allocated mul!(y, L, x, αβ...))
 
+@testset "plans for wrapped, embedded and in-place maps" begin
+    A, B, C = rand(200, 300), rand(300, 250), rand(ComplexF64, 200, 200)
+    F, G, D = iip(A) * iip(B), iip(C), Diagonal(rand(200) .+ 1)
+    rows, cols = 201:400, 51:300
+    E = zeros(400, 350)
+    E[rows, cols] = A * B
+    for (L, M) in ((LinearMaps.WrappedMap(F; issymmetric=false), A * B), (LinearMap(F, (400, 350), (rows, cols)), E),
+                    (LinearMap(iip(A * B), (400, 350), (rows, cols)), E), (3G, 3C), (G, C), (InverseMap(D), inv(D))),
+            k in ((), 3)
+        T = eltype(L)
+        x, y = rand(T, size(L, 2), k...), rand(T, size(L, 1), k...)
+        P = LinearMaps.plan(L, x)
+        for (Q, N, u, v) in ((P, M, x, y), (P', M', y, x), (LinearMaps.plan(L', y), M', y, x))
+            @test mul!(copy(v), Q, u) ≈ N * u
+            @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
+            @test alloc(copy(v), Q, u) < 1000 # less than the shortest vector
+            @test alloc(copy(v), Q, u, 2.0, 3.0) < 1000
+        end
+        @test mul!(copy(y), transpose(P'), x, 2, 3) ≈ 2conj(M) * x + 3y
+    end
+    # storage for the result isn't needed for parts of other maps, or for out-of-place functions
+    x = rand(200)
+    H = oop(C)
+    @test LinearMaps.plan(H, x) === H
+    @test LinearMaps.plan(D * G, x).map.maps[1] === G
+end
+
 # custom map x -> A * (B * x), as described in the documentation
 struct TwoStepMap{T,M<:Matrix{T}} <: LinearMap{T}
     A::M
@@ -15,7 +42,6 @@ LinearMaps._plan(L::TwoStepMap, spec) =
     LinearMaps._buffered(L, (; z = LinearMaps._allocate(spec, size(L.B, 1))), spec)
 LinearMaps._buffered_mul!(y, L::TwoStepMap, buffers, x) = twostep!(y, L.A, L.B, buffers.z, x)
 for (Map, f) in ((:AdjointMap, :adjoint), (:TransposeMap, :transpose))
-    @eval LinearMaps._plan(L::LinearMaps.$Map{<:Any,<:TwoStepMap}, spec) = $f(LinearMaps._plan(L.lmap, spec))
     @eval LinearMaps._buffered_mul!(y, L::LinearMaps.$Map{<:Any,<:TwoStepMap}, buffers, x) =
         twostep!(y, $f(L.lmap.B), $f(L.lmap.A), buffers.z, x)
 end
