@@ -81,6 +81,7 @@ end
     @test [P; P'] * x ≈ [L * x; L' * x]
     @test mul!(zeros(5, 3), P, X) ≈ Matrix(L) * X
     @test LinearMaps.plan(L, X) * x ≈ L * x
+    @test LinearMaps.plan(L, X) == P
     # no temporary arrays, but array views may be allocated with bounds checking
     F!, D = LinearMap{Float64}(cumsum!, cumsum!, 500; ismutating=true), LinearMap(Diagonal(rand(500)))
     for K in (D * D, D * F! * D, F! * F! * F!), z in (rand(500), rand(500, 3))
