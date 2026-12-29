@@ -58,11 +58,13 @@ end
             end
         end
         @test mul!(copy(x), transpose(P), y) ≈ transpose(M) * y
+        @test Matrix(P) ≈ M
         @test mul!(copy(M), P, 2, 3, 4) ≈ 10M
     end
-    # complex conjugate
+    # complex adjoint and conjugate
     H = LinearMap(rand(ComplexF64, 4, 5))
     L, x, y = [iip(Matrix(H)) H], rand(ComplexF64, 10), rand(ComplexF64, 4)
+    @test mul!(copy(x), LinearMaps.plan(L', y), y, 2, 3) ≈ 2Matrix(L)' * y + 3x
     @test mul!(copy(y), transpose(LinearMaps.plan(L, x)'), x, 2, 3) ≈ 2conj(Matrix(L)) * x + 3y
     # no need for storage
     L = [LinearMap(A) LinearMap(B)]
