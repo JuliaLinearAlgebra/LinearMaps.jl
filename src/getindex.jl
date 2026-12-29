@@ -51,7 +51,8 @@ function _getindex(A::LinearMap, i::Integer, ::Base.Slice)
     try
         # requires adjoint action to be defined
         return vec(unitvec(A, 1, i)'A)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         error("horizontal slicing A[$i,:] requires the adjoint of $(typeof(A)) to be defined")
     end
 end
@@ -65,7 +66,8 @@ function __getindex(A, I, J)
         try
             # requires adjoint action to be defined
             _fillbyrows!(dest, A, I, J)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             error("wide slicing A[I,J] with length(I) <= length(J) requires the adjoint of $(typeof(A)) to be defined")
         end
     else
@@ -88,7 +90,7 @@ function _fillbyrows!(dest, A, I, J)
         x[i] = one(eltype(A))
         _unsafe_mul!(temp, A', x)
         di .= adjoint.(temp[J])
-        x[i] = zero(eltype(A))
+        fill!(x, zero(eltype(A))) # A may have altered x
     end
     return dest
 end
@@ -98,8 +100,8 @@ function _fillbycols!(dest, A, I::Indexer, J)
     @inbounds for (ind, j) in enumerate(J)
         x[j] = one(eltype(A))
         _unsafe_mul!(temp, A, x)
-        dest[:,ind] .= temp[I]
-        x[j] = zero(eltype(A))
+        dest[:,ind] .= view(temp, I)
+        fill!(x, zero(eltype(A))) # A may have altered x
     end
     return dest
 end
@@ -108,7 +110,7 @@ function _fillbycols!(dest, A, ::Base.Slice, J)
     @inbounds for (ind, j) in enumerate(J)
         x[j] = one(eltype(A))
         _unsafe_mul!(selectdim(dest, 2, ind), A, x)
-        x[j] = zero(eltype(A))
+        fill!(x, zero(eltype(A))) # A may have altered x
     end
     return dest
 end

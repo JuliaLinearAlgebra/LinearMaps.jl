@@ -58,7 +58,7 @@ function sparse(A::LinearMap{T}) where {T}
             append!(rowind, js)
             append!(nzval, Av[js])
         end
-        v[i] = zero(T)
+        fill!(v, zero(T)) # A may have altered v
     end
     colptr[N+1] = length(nzval) + 1
 
@@ -67,28 +67,26 @@ end
 Base.convert(::Type{SparseMatrixCSC}, A::LinearMap) = sparse(A)
 SparseMatrixCSC(A::LinearMap) = sparse(A)
 
-sparse(A::ScaledMap{<:Any, <:Any, <:VecOrMatMap}) =
-    A.λ * sparse(A.lmap.lmap)
+# like for arrays, sparse(A) returns a copy, but convert(SparseMatrixCSC, A) may not
+sparse(A::VecOrMatMap) = sparse(convert(AbstractMatrix, A))
+Base.convert(::Type{SparseMatrixCSC}, A::VecOrMatMap) =
+    convert(SparseMatrixCSC, convert(AbstractMatrix, A))
 sparse(A::WrappedMap) = sparse(A.lmap)
-Base.convert(::Type{SparseMatrixCSC}, A::WrappedMap) = convert(SparseMatrixCSC, A.lmap)
-for (T, t) in ((:AdjointMap, adjoint), (:TransposeMap, transpose))
-    @eval sparse(A::$T) = $t(convert(SparseMatrixCSC, A.lmap))
+sparse(J::UniformScalingMap) = sparse(Diagonal(fill(J.λ, J.M)))
+sparse(A::ScaledMap) = A.λ * convert(SparseMatrixCSC, A.lmap)
+sparse(A::AdjointMap) = copy(adjoint(convert(SparseMatrixCSC, A.lmap)))
+sparse(A::TransposeMap) = copy(transpose(convert(SparseMatrixCSC, A.lmap)))
+function sparse(A::LinearCombination)
+    length(A.maps) == 1 && return sparse(first(A.maps))
+    return mapreduce(L -> convert(SparseMatrixCSC, L), +, A.maps)
 end
-function sparse(ΣA::LinearCombination{<:Any, <:Tuple{Vararg{VecOrMatMap}}})
-    mats = map(A->getfield(A, :lmap), ΣA.maps)
-    return sum(sparse, mats)
-end
-function sparse(AB::CompositeMap{<:Any, <:Tuple{VecOrMatMap, VecOrMatMap}})
-    B, A = AB.maps
-    return sparse(A.lmap)*sparse(B.lmap)
-end
-function sparse(λA::CompositeMap{<:Any, <:Tuple{VecOrMatMap, UniformScalingMap}})
-    A, J = λA.maps
-    return J.λ*sparse(A.lmap)
-end
-function sparse(Aλ::CompositeMap{<:Any, <:Tuple{UniformScalingMap, VecOrMatMap}})
-    J, A = Aλ.maps
-    return sparse(A.lmap)*J.λ
+# multiply by the scaling factors of UniformScalingMaps instead of by diagonal matrices
+_sparse_or_scalar(A::VecOrMatMap) = convert(SparseMatrixCSC, A)
+_sparse_or_scalar(J::UniformScalingMap) = J.λ
+function sparse(A::CompositeMap{<:Any, <:Tuple{Vararg{Union{VecOrMatMap,UniformScalingMap}}}})
+    length(A.maps) == 1 && return sparse(first(A.maps))
+    S = mapfoldl(_sparse_or_scalar, (B, A) -> A * B, A.maps)
+    return S isa Number ? sparse(UniformScalingMap(S, size(A, 1))) : S
 end
 function sparse(A::BlockMap)
     return hvcat(
@@ -102,16 +100,13 @@ function sparse(A::BlockDiagonalMap)
 end
 Base.convert(::Type{AbstractMatrix}, A::BlockDiagonalMap) = sparse(A)
 function sparse(A::KroneckerMap)
-    return kron(
-        convert(SparseMatrixCSC, first(A.maps)),
-        convert.(AbstractMatrix, _tail(A.maps))...
-    )
+    return foldl(kron, map(L -> sparse(convert(AbstractMatrix, L)), A.maps))
 end
 function sparse(L::KroneckerSumMap)
     A, B = L.maps
-    IA = sparse(Diagonal(ones(Bool, size(A, 1))))
-    IB = sparse(Diagonal(ones(Bool, size(B, 1))))
-    return kron(convert(AbstractMatrix, A), IB) + kron(IA, convert(AbstractMatrix, B))
+    IA = sparse(true*I, size(A)...)
+    IB = sparse(true*I, size(B)...)
+    return kron(convert(SparseMatrixCSC, A), IB) + kron(IA, convert(SparseMatrixCSC, B))
 end
 
 end # module LinearMapsSparseArraysExt

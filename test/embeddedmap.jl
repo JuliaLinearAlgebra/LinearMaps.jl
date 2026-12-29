@@ -53,4 +53,30 @@ using Test, LinearMaps, LinearAlgebra, SparseArrays
     for dims in (1, 2, (1,), (2,), (1, 2), (2, 1), :)
         @test Matrix(reverse(L, dims=dims)) == reverse(M, dims=dims)
     end
+    for dims in (0, 3, (3,), (1, 1), (1, 3), (1, 2, 3))
+        @test_throws ArgumentError reverse(L, dims=dims)
+    end
+
+    # repeated indices
+    @test_throws ArgumentError LinearMap(M, (4, 4), ([1, 1, 2], 1:4))
+    @test_throws ArgumentError LinearMap(M, (4, 4), (1:3, [1, 2, 3, 3]))
+
+    # empty maps
+    E = LinearMap(zeros(0, 3))
+    @test size(reverse(E)) == (0, 3)
+    @test Matrix(LinearMap(E, (2, 4); offset=(1, 1))) == zeros(2, 4)
+    @test LinearMap(E, (2, 4); offset=(1, 1)) * ones(4) == zeros(2)
+    @test_throws ArgumentError LinearMap(E, (2, 4), (1:1, 1:3))
+
+    # MulStyle is that of the embedded map
+    B = LinearMap(L, (5, 5); offset=(1, 1))
+    @test LinearMaps.MulStyle(B) === LinearMaps.FiveArg()
+    for F in (LinearMap(cumsum, 3), LinearMap(cumsum!, 3))
+        BF = LinearMap(F, (5, 5); offset=(1, 1))
+        @test LinearMaps.MulStyle(BF) === LinearMaps.MulStyle(F)
+        x, y = rand(5), rand(5)
+        MF = Matrix(BF)
+        @test (BF + B) * x ≈ MF * x + Matrix(B) * x
+        @test mul!(copy(y), BF + B, x, 2, 3) ≈ 2 * (MF + Matrix(B)) * x + 3y
+    end
 end

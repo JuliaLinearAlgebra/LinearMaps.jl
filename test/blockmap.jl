@@ -36,7 +36,7 @@ coeffs(T) = (zero(T), one(T), rand(T))
             @test (@which [I I I A11 A11 A11]).module != LinearMaps
             @test (@which hcat(I, I, I)).module != LinearMaps
             @test (@which hcat(I, I, I, LinearMap(A11), A11, A11)).module == LinearMaps
-            maps = @inferred LinearMaps.promote_to_lmaps(ntuple(i->m, 7), 1, 1, I, I, I, LinearMap(A11), A11, A11, a)
+            maps = (@inferred hcat(I, I, I, LinearMap(A11), A11, A11, a)).maps
             @inferred LinearMaps.rowcolranges(maps, (7,))
             L = @inferred hcat(I, I, I, LinearMap(A11), A11, A11, a)
             @test L == [I I I LinearMap(A11) LinearMap(A11) LinearMap(A11) LinearMap(a)]
@@ -324,5 +324,62 @@ end
         @test Matrix(B) == A
         @test B * x ≈ A * x
         @test mul!(ones(3), B, x, 2, 3) ≈ 2 * (A * x) .+ 3
+    end
+end
+
+@testset "AbstractQ blocks" begin
+    A = rand(3, 3)
+    L = LinearMap(A)
+    Q = qr(rand(3, 3)).Q
+    MQ = Q * Matrix(I, 3, 3)
+    x = rand(6)
+    for (B, M) in (([L Q], [A MQ]), ([Q L], [MQ A]), ([L Q; Q L], [A MQ; MQ A]))
+        @test B isa LinearMaps.BlockMap
+        @test B * x ≈ M * x
+        @test Matrix(B) ≈ M
+    end
+    @test [L; Q] isa LinearMaps.BlockMap
+    @test [L; Q] * x[1:3] ≈ [A; MQ] * x[1:3]
+    @test_throws DimensionMismatch [LinearMap(rand(2, 2)) Q]
+end
+
+@testset "properties of block maps" begin
+    A = rand(ComplexF64, 2, 2)
+    B = LinearMap(rand(ComplexF64, 2, 2))
+    S = LinearMap(A + transpose(A); issymmetric=true, ishermitian=false)
+    H = LinearMap(A + A'; ishermitian=true)
+    @test issymmetric([S B; transpose(B) S])
+    @test !issymmetric([S B; B' S])
+    @test !issymmetric([S B; transpose(B) H])
+    @test !ishermitian([S B; transpose(B) S])
+    @test ishermitian([H B; B' H])
+    @test !ishermitian([H B; transpose(B) H])
+    @test !ishermitian([S B; B' H])
+    @test ishermitian([H B B; B' H B; B' B' H])
+    @test !ishermitian([H B B; B' H B; B' B H])
+    @test !issymmetric([S S])
+end
+
+@testset "vcat of in-place maps does not need intermediate storage" begin
+    CS! = LinearMap{Float64}(cumsum!, 1000; ismutating=true)
+    L = [CS!; CS!]
+    x = rand(1000)
+    y = zeros(2000)
+    mul!(y, L, x)
+    @test y == [cumsum(x); cumsum(x)]
+    @test (@allocated mul!(y, L, x)) < sizeof(y)
+    @test mul!(ones(2000), L, x, 2, 3) ≈ 2 .* y .+ 3
+end
+
+@testset "multiplication of blocks with numbers doesn't allocate unneeded matrices" begin
+    n = 50
+    F = LinearMap{Float64}((y, x) -> y .= 2 .* x, n; ismutating=true, issymmetric=true)
+    M = Matrix(F)
+    alloc(Y, L, s) = @allocated mul!(Y, L, s)
+    for (L, LM) in (([F+F F+F], [2M 2M]), ([F+F F+F]', [2M 2M]'))
+        Y = zeros(size(L))
+        @test mul!(Y, L, 3.0) ≈ 3LM
+        # one intermediate matrix per block
+        @test alloc(Y, L, 3.0) < 1.5 * sizeof(Y)
     end
 end
