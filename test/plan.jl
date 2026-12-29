@@ -102,7 +102,7 @@ end
 @testset "plans for Kronecker products and sums" begin
     A, B, C, D = rand(20, 30), rand(25, 12), rand(6, 9), rand(16, 16)
     E = rand(ComplexF64, 16, 16)
-    for (L, k) in ((iip(C) ⊗ iip(B) ⊗ A, 3), (LinearMap(E) ⊗ iip(E), ()),
+    for (L, k) in ((iip(C) ⊗ iip(B) ⊗ A, 3), (LinearMap(E) ⊗ iip(E), ()), (LinearMap(2I, 4) ⊗ iip(C), 3),
                     ((iip(A) * iip(A')) ⊗ (iip(B) * LinearMap(B')), ()), (kronsum(D, iip(D) * iip(D)), 3))
         T, M = eltype(L), Matrix(L)
         x, y = rand(T, size(L, 2), k...), rand(T, size(L, 1), k...)
