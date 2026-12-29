@@ -41,6 +41,8 @@ end
 
 function check_index(index::AbstractVector{Int}, dimA::Int, dimB::Int)
     length(index) != dimA && throw(ArgumentError("invalid length of index vector"))
+    isempty(index) && return nothing
+    allunique(index) || throw(ArgumentError("index vector contains duplicates"))
     minimum(index) <= 0 && throw(ArgumentError("minimal index is below 1"))
     maximum(index) > dimB && throw(ArgumentError(
         "maximal index $(maximum(index)) exceeds dimension $dimB"
@@ -53,6 +55,7 @@ end
 # _isvalidstep(index::AbstractVector) = all(diff(index) .> 0)
 
 Base.size(A::EmbeddedMap) = A.dims
+MulStyle(A::EmbeddedMap) = MulStyle(A.lmap)
 
 # sufficient but not necessary conditions
 LinearAlgebra.issymmetric(A::EmbeddedMap) =
