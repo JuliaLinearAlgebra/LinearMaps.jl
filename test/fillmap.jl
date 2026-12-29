@@ -1,4 +1,5 @@
 using LinearMaps, LinearAlgebra, Test
+using Quaternions: quat
 
 @testset "filled maps" begin
     M, N = 2, 3
@@ -41,4 +42,15 @@ using LinearMaps, LinearAlgebra, Test
     @test FillMap(μ, (M, N))*α == FillMap(μ * α, (M, N))
     @test FillMap(μ, (M, N))*FillMap(μ, (N, M)) == FillMap(μ^2*N, (M, M))
     @test Matrix(FillMap(μ, (M, N))*FillMap(μ, (N, M))) ≈ fill(μ, (M, N))*fill(μ, (N, M))
+    # strong zeros
+    L = FillMap(μ, (M, N))
+    @test mul!(fill(NaN, M), L, ones(N), 0, 0) == zeros(M)
+    @test mul!(fill(NaN, M), L, ones(N), 1, 0) ≈ fill(μ * N, M)
+    @test mul!(fill(NaN, M, N), L, 2, 0, 0) == zeros(M, N)
+    @test mul!(ones(M, N), L, 2, 3, 4) ≈ fill(6μ + 4, M, N)
+    # quaternions
+    q = quat(1.0, 2.0, 3.0, 4.0)
+    @test !isposdef(FillMap(q, (1, 1)))
+    x, y = [quat(rand(4)...) for _ in 1:N], [quat(rand(4)...) for _ in 1:M]
+    @test mul!(copy(y), FillMap(q, (M, N)), x, q, q) ≈ fill(q, M, N) * x * q + y * q
 end
