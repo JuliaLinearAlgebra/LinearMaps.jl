@@ -38,7 +38,9 @@ struct TwoStepMap{T,M<:Matrix{T}} <: LinearMap{T}
 end
 Base.size(L::TwoStepMap) = (size(L.A, 1), size(L.B, 2))
 twostep!(y, A, B, z, x) = mul!(y, A, mul!(view(z, 1:size(B, 1), axes(x)[2:end]...), B, x))
-LinearMaps._plan(L::TwoStepMap, spec) =
+LinearMaps._unsafe_mul!(y, L::TwoStepMap, x::AbstractVector) = mul!(y, L.A, L.B * x)
+# no storage for rank-1 maps
+LinearMaps._plan(L::TwoStepMap, spec) = size(L.B, 1) == 1 ? L :
     LinearMaps._buffered(L, (; z = LinearMaps._allocate(spec, size(L.B, 1))), spec)
 LinearMaps._buffered_mul!(y, L::TwoStepMap, buffers, x) = twostep!(y, L.A, L.B, buffers.z, x)
 for (Map, f) in ((:AdjointMap, :adjoint), (:TransposeMap, :transpose))
@@ -60,6 +62,11 @@ end
             @test Matrix(Q) ≈ N
         end
     end
+    L, x = TwoStepMap(A[:, 1:1], B[1:1, :]), rand(ComplexF64, 5)
+    P = LinearMaps.plan(L, x)
+    @test keys(P.buffers) == (:result,)
+    @test P * x ≈ L * x
+    @test mul!(ones(ComplexF64, 4), P, x, 2, 3) ≈ 2(L * x) .+ 3
 end
 
 @testset "plans for scaled maps" begin

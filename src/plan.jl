@@ -114,7 +114,7 @@ _viewlike(z, y) = size(z) == size(y) ? z : view(z, axes(y)...)
 for (Map, Arr) in ((:BufferedMap, AbstractVector), (:(BufferedMap{<:Any,<:Any,2}), AbstractMatrix))
     @eval function _unsafe_mul!(y, A::$Map, x::$Arr)
         _check_plan(A, x)
-        return _buffered_mul!(y, A.map, A.buffers, x)
+        return _planned_mul!(y, A.map, A.buffers, x)
     end
     @eval function _unsafe_mul!(y, A::$Map, x::$Arr, α, β)
         iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
@@ -122,15 +122,16 @@ for (Map, Arr) in ((:BufferedMap, AbstractVector), (:(BufferedMap{<:Any,<:Any,2}
         return _buffered_mul!(y, A.map, A.buffers, x, α, β)
     end
 end
-# maps that only have storage for the result
-_buffered_mul!(y, A, buffers, x) = _unsafe_mul!(y, A, x)
+# maps without storage for intermediate results are applied like without a plan
+_planned_mul!(y, A, ::NamedTuple{(:result,)}, x) = _unsafe_mul!(y, A, x)
+_planned_mul!(y, A, buffers, x) = _buffered_mul!(y, A, buffers, x)
 function _buffered_mul!(y, A, buffers, x, α, β)
     if iszero(β)
-        _buffered_mul!(y, A, buffers, x)
+        _planned_mul!(y, A, buffers, x)
         return isone(α) ? y : rmul!(y, α)
     end
     z = haskey(buffers, :result) ? _viewlike(buffers.result, y) : similar(y)
-    _buffered_mul!(z, A, buffers, x)
+    _planned_mul!(z, A, buffers, x)
     y .= y .* β .+ z .* α
     return y
 end
