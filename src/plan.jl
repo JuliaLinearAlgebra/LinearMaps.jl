@@ -72,8 +72,12 @@ _plan(A::LinearMap, spec) = A
 
 # storage for the result of either A or A' for adding to the output, unless this is supported
 _addresult(A::LinearMap, spec) = A
-_addresult(A::BufferedMap, spec) = MulStyle(A) === FiveArg() ? A :
-    _buffered(A.map, merge(A.buffers, (; result = _allocate(spec, maximum(size(A))))), spec)
+function _addresult(A::BufferedMap{<:Any,S,N}, spec) where {S,N}
+    MulStyle(A) === FiveArg() && return A
+    n = maximum(size(A))
+    result = N == 1 ? _similar(spec.x, S, n) : _allocate(spec, n)
+    return BufferedMap{S,N}(A.map, merge(A.buffers, (; result)), A.ncols)
+end
 
 MulStyle(::BufferedMap) = ThreeArg()
 Base.size(A::BufferedMap) = size(A.map)
