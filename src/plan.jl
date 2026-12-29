@@ -36,8 +36,8 @@ a compatible) element type and at most as many columns. The values in `x` are no
 is useful if a linear map is applied repeatedly, for instance in iterative solvers,
 preferably via `mul!`.
 
-This is implemented for products of linear maps, including the maps they consist of, and
-scalar multiples thereof. Other linear maps are returned unchanged.
+This is implemented for products and linear combinations of linear maps, including the maps
+they consist of, and scalar multiples thereof. Other linear maps are returned unchanged.
 
 If `x` is a matrix, the plan can also be multiplied by vectors. If `x` is a vector, the plan
 is applied to matrices column by column.

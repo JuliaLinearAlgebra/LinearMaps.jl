@@ -225,3 +225,36 @@ end
         end
     end
 end
+
+@testset "plans for linear combinations" begin
+    iip(M) = LinearMap{eltype(M)}((y, x) -> mul!(y, M, x), (y, x) -> mul!(y, M', x), size(M)...; ismutating=true)
+    oop(M) = LinearMap{eltype(M)}(x -> M * x, x -> M' * x, size(M)...; ismutating=false)
+    alloc(y, L, x, αβ...) = (mul!(y, L, x, αβ...); @allocated mul!(y, L, x, αβ...))
+    A, B, C, D = rand(200, 300), rand(ComplexF64, 200, 300), rand(200, 100), rand(100, 300)
+    for (L, M, inplace) in ((iip(A) + 2LinearMap(B), A + 2B, true),
+                            (oop(A) + iip(B), A + B, false),
+                            (3(iip(C) * iip(D) + iip(A)), 3(C * D + A), true),
+                            ((iip(C) + LinearMap(C)) * iip(D), 2C * D, true),
+                            (LinearMaps.LinearCombination{Float64}(LinearMap{Float64}[iip(A), iip(A), LinearMap(A)]), 3A, true)),
+            k in ((), 3)
+        T = eltype(L)
+        x, y = rand(T, 300, k...), rand(T, 200, k...)
+        P = LinearMaps.plan(L, x)
+        for (Q, N, u, v) in ((P, M, x, y), (P', M', y, x))
+            @test mul!(copy(v), Q, u) ≈ N * u
+            @test mul!(copy(v), Q, u, 2, 0) ≈ 2N * u
+            @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
+            if inplace # allocate less than the shortest vector
+                @test alloc(copy(v), Q, u) < 800
+                @test alloc(copy(v), Q, u, 2.0, 3.0) < 800
+            end
+        end
+        @test mul!(copy(x), transpose(P), y) ≈ transpose(M) * y
+        @test mul!(copy(M), P, 2, 3, 4) ≈ 10M
+    end
+    x = rand(300)
+    @test LinearMaps.plan(LinearMaps.LinearCombination{Float64}((iip(A),)), x) * x ≈ A * x
+    # no need for storage
+    L = LinearMap(A) + LinearMap(B)
+    @test LinearMaps.plan(L, x) == L
+end

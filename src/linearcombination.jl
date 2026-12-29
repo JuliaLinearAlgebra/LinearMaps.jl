@@ -141,3 +141,31 @@ end
     isone(α) ? (y .+= z) : axpy!(α, z, y)
     return y
 end
+
+# plan with storage for one summand, unless all maps can add to the output
+function _plan(A::LinearCombination{T}, spec) where {T}
+    B = LinearCombination{T}(map(L -> _plan(L, spec), A.maps))
+    _mulstyle(B.maps) === ThreeArg() || return B
+    return _buffered(B, (; summand = _allocate(spec, maximum(size(B)))), spec)
+end
+MulStyle(::BufferedMap{<:Any,<:Any,<:Any,<:LinearCombination}) = FiveArg()
+
+function _buffered_mul!(y, A::LinearCombination, buffers, x)
+    _unsafe_mul!(y, first(A.maps), x)
+    length(A.maps) == 1 && return y
+    return __mul!(y, _tail(A.maps), x, true, _viewlike(buffers.summand, y))
+end
+function _buffered_mul!(y, A::LinearCombination, buffers, x, α, β)
+    z = _viewlike(buffers.summand, y)
+    if iszero(β)
+        _unsafe_mul!(y, first(A.maps), x, α, β)
+        return length(A.maps) == 1 ? y : __mul!(y, _tail(A.maps), x, α, z)
+    else
+        isone(β) || rmul!(y, β)
+        return __mul!(y, A.maps, x, α, z)
+    end
+end
+_unsafe_mul!(Y, A::BufferedMap{<:Any,<:Any,<:Any,<:LinearCombination}, s::Number) =
+    _unsafe_mul!(Y, A.map, s)
+_unsafe_mul!(Y, A::BufferedMap{<:Any,<:Any,<:Any,<:LinearCombination}, s::Number, α, β) =
+    _unsafe_mul!(Y, A.map, s, α, β)
