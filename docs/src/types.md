@@ -173,6 +173,19 @@ map is applied repeatedly, this storage can be allocated once and reused.
 LinearMaps.plan
 ```
 
+The following functions can be used to support plans for custom map types, see
+[Planned multiplication](@ref planned_multiplication).
+
+```@docs
+LinearMaps.allocate_buffers
+LinearMaps.buffered_mul!
+LinearMaps.allocate
+LinearMaps.plan_parts
+LinearMaps.adjoint_buffers
+LinearMaps.vector_spec
+LinearMaps.MatrixSpec
+```
+
 ### Conversion methods
 
 * `Array`, `Matrix` and associated `convert` methods
