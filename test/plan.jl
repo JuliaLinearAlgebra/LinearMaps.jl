@@ -131,3 +131,21 @@ end
     @test P.map isa LinearMaps.KroneckerMap
     @test P * [2.0] ≈ L * [2.0]
 end
+
+@testset "plans for Khatri-Rao and face-splitting products" begin
+    A, B, C = rand(5, 300), rand(8, 300), rand(ComplexF64, 5, 300)
+    for L in (khatrirao(A, B), khatrirao(B, C), facesplitting(A', B')),
+            k in ((), 3)
+        T, M = eltype(L), Matrix(L)
+        x, y = rand(T, size(L, 2), k...), rand(T, size(L, 1), k...)
+        P = LinearMaps.plan(L, x)
+        for (Q, N, u, v) in ((P, M, x, y), (P', M', y, x), (transpose(P), transpose(M), y, x))
+            @test mul!(copy(v), Q, u) ≈ N * u
+            @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
+            T <: Real || continue
+            @test alloc(copy(v), Q, u) < 2000 # less than a column of the intermediate matrix
+            @test alloc(copy(v), Q, u, 2.0, 3.0) < 2000
+        end
+        @test mul!(copy(M), P, 2, 3, 4) ≈ 10M
+    end
+end
