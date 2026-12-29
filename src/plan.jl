@@ -1,3 +1,7 @@
+############################################################################################
+# generic types and methods
+############################################################################################
+
 # linear map with storage for intermediate results of element type `S`, which are vectors
 # (`N == 1`) or matrices with `ncols` columns (`N == 2`)
 struct BufferedMap{T,S,N,M<:LinearMap{T},B<:NamedTuple} <: LinearMap{T}
@@ -20,12 +24,6 @@ _buffered(A::LinearMap, buffers, ::StorageSpec{S,<:Any,0}) where {S} =
     BufferedMap{S,1}(A, buffers, 1)
 _buffered(A::LinearMap, buffers, spec::StorageSpec{S,<:Any,1}) where {S} =
     BufferedMap{S,2}(A, buffers, first(spec.dims))
-
-# uninitialized dense array, of the same kind as `x` if that is dense
-function _similar(x, ::Type{T}, dims::Int...) where {T}
-    z = similar(x, T, dims)
-    return z isa DenseArray ? z : Array{T}(undef, dims)
-end
 
 """
     LinearMaps.plan(A::LinearMap, x::AbstractVecOrMat)
@@ -93,9 +91,9 @@ _adjoint_buffers(A, buffers) = buffers
 
 function _check_plan(A::BufferedMap{<:Any,S,N}, x) where {S,N}
     promote_type(S, eltype(x)) == S ||
-        throw(ArgumentError("plan for element type $S can't be applied to array with element type $(eltype(x))"))
+        throw(ArgumentError(lazy"plan for element type $S can't be applied to array with element type $(eltype(x))"))
     N == 1 || size(x, 2) <= A.ncols ||
-        throw(DimensionMismatch("plan for $(A.ncols) columns can't be applied to array with $(size(x, 2)) columns"))
+        throw(DimensionMismatch(lazy"plan for $(A.ncols) columns can't be applied to array with $(size(x, 2)) columns"))
     return nothing
 end
 
@@ -123,3 +121,37 @@ function _buffered_mul!(y, A, buffers, x, α, β)
     y .= y .* β .+ z .* α
     return y
 end
+
+############################################################################################
+# ScaledMap
+############################################################################################
+
+for f in (:_plan, :_addresult)
+    @eval $f(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, $f(A.lmap, spec))
+end
+
+############################################################################################
+# CompositeMap
+############################################################################################
+
+# plan for matrix-vector multiplication, optionally with storage for the result
+function _columnwise_plan(A::CompositeMap{T}, x, ::Val{add}) where {T,add}
+    spec = StorageSpec{promote_type(T, eltype(x))}(x, ())
+    P = _buffered(A, _workspaces(A, spec), spec)
+    return add ? _addresult(P, spec) : P
+end
+
+function _workspaces(A::CompositeMap, spec)
+    nsource, ndest = _workspace_rows(A.maps)
+    return (; source = _allocate(spec, nsource), dest = _allocate(spec, ndest))
+end
+function _plan(A::CompositeMap{T}, spec) where {T}
+    B = CompositeMap{T}(map(L -> _plan(L, spec), A.maps))
+    return _buffered(B, _workspaces(B, spec), spec)
+end
+_buffered_mul!(y, A::CompositeMap, buffers, x) =
+    __compositemul!(y, A.maps, x, buffers.source, buffers.dest)
+# The intermediate results of A' have the same sizes as those of A, but in reverse order, so
+# the same storage can be used, beginning with the one for the last intermediate result of A
+_adjoint_buffers(A::CompositeMap, buffers) = isodd(length(A.maps)) ?
+    merge(buffers, (; source = buffers.dest, dest = buffers.source)) : buffers
