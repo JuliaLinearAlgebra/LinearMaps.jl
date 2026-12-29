@@ -69,6 +69,7 @@ end
             end
         end
         @test mul!(copy(x), transpose(P), y) ≈ transpose(M) * y
+        @test Matrix(P) ≈ M
         @test mul!(copy(M), P, 2, 3, 4) ≈ 10M
     end
     x = rand(300)
