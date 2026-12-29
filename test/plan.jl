@@ -124,6 +124,13 @@ end
             @test alloc(copy(v), Q, u, 2.0, 3.0) < 3000
         end
     end
+    # no storage for intermediate results
+    for L in (LinearMap(A[:, 1]) ⊗ B[:, 1], LinearMap(A[:, 1]) ⊗ B[:, 1]')
+        x = rand(size(L, 2))
+        P = LinearMaps.plan(L, x)
+        @test P * x ≈ Matrix(L) * x
+        @test mul!(ones(size(L, 1)), P, x, 2, 3) ≈ 2Matrix(L) * x .+ 3
+    end
     # mixed-product rule
     u, v = rand(100, 1), rand(100, 1)
     L = (LinearMap(u') ⊗ v') * (LinearMap(v) ⊗ u)
