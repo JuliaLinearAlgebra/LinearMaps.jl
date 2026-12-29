@@ -7,7 +7,7 @@ struct ScaledMap{T, S<:RealOrComplex, L<:LinearMap} <: LinearMap{T}
     λ::S
     lmap::L
     function ScaledMap{T}(λ::S, A::L) where {T, S <: RealOrComplex, L <: LinearMap{<:RealOrComplex}}
-        @assert Base.promote_op(*, S, eltype(A)) == T "target type $T cannot hold products of $S and $(eltype(A)) objects"
+        @assert Base.promote_op(*, S, eltype(A)) == T lazy"target type $T cannot hold products of $S and $(eltype(A)) objects"
         new{T,S,L}(λ, A)
     end
 end
