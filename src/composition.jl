@@ -8,7 +8,7 @@ struct CompositeMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
         end
         for TA in Base.Iterators.map(eltype, maps)
             promote_type(T, TA) == T ||
-                error("eltype $TA cannot be promoted to $T in CompositeMap constructor")
+                error(lazy"eltype $TA cannot be promoted to $T in CompositeMap constructor")
         end
         new{T, As}(maps)
     end
@@ -190,7 +190,7 @@ end
 _check_workspace(name, ::Nothing, sz) = nothing
 function _check_workspace(name, workspace, sz)
     ndims(workspace) == length(sz) && all(size(workspace) .>= sz) && return nothing
-    throw(DimensionMismatch("array `$name` for intermediate results has size $(size(workspace)), but needs to have at least size $sz"))
+    throw(DimensionMismatch(lazy"array `$name` for intermediate results has size $(size(workspace)), but needs to have at least size $sz"))
 end
 
 __compositemul!(y, maps::Tuple{LinearMap}, x, source, dest) = _unsafe_mul!(y, first(maps), x)

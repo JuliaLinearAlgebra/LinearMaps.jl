@@ -10,7 +10,7 @@ struct BlockMap{T,
         @assert length(maps) > 0 "BlockMap constructor needs at least one LinearMap"
         for TA in Base.Generator(eltype, maps)
             promote_type(T, TA) == T ||
-                error("eltype $TA cannot be promoted to $T in BlockMap constructor")
+                error(lazy"eltype $TA cannot be promoted to $T in BlockMap constructor")
         end
         rowranges, colranges = rowcolranges(maps, rows)
         return new{T, As, Rs}(maps, rows, rowranges, colranges)
@@ -209,7 +209,7 @@ function Base.hvcat(rows::Tuple{Vararg{Int}}, As::Union{LinearMap, UniformScalin
 end
 
 function check_dim(A, dim, n)
-    n == size(A, dim) || throw(DimensionMismatch("Expected $n, got $(size(A, dim))"))
+    n == size(A, dim) || throw(DimensionMismatch(lazy"Expected $n, got $(size(A, dim))"))
     return nothing
 end
 
@@ -349,7 +349,7 @@ struct BlockDiagonalMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
         @assert length(maps) > 0 "BlockDiagonalMap constructor needs at least one LinearMap"
         for TA in Base.Generator(eltype, maps)
             promote_type(T, TA) == T ||
-                error("eltype $TA cannot be promoted to $T in BlockDiagonalMap constructor")
+                error(lazy"eltype $TA cannot be promoted to $T in BlockDiagonalMap constructor")
         end
         rowranges = _getranges(maps, 1)
         colranges = _getranges(maps, 2)
