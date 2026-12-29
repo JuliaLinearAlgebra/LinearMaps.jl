@@ -2,6 +2,14 @@
 # generic types and methods
 ############################################################################################
 
+# To support plans for a map type, add methods for
+# - `_plan(A, spec)`: allocate storage and return a `BufferedMap`,
+# - `_buffered_mul!(y, A, buffers, x)`: multiply using this storage,
+# and optionally for
+# - `_adjoint_buffers(A, buffers)`: rearrange the storage for the adjoint and transpose,
+# - `MulStyle` of the `BufferedMap` and `_buffered_mul!(y, A, buffers, x, α, β)`.
+# See the section on custom maps in the documentation for details.
+
 # linear map with storage for intermediate results of element type `S`, which are vectors
 # (`N == 1`) or matrices with `ncols` columns (`N == 2`)
 struct BufferedMap{T,S,N,M<:LinearMap{T},B<:NamedTuple} <: LinearMap{T}
@@ -121,6 +129,9 @@ function _buffered_mul!(y, A, buffers, x, α, β)
     y .= y .* β .+ z .* α
     return y
 end
+# transpose(P') of maps whose adjoint is an AdjointMap, applied like without a plan
+_buffered_mul!(y, Ac::ConjugateMap, buffers, x) =
+    conj!(_buffered_mul!(y, Ac.lmap.lmap, buffers, conj(x)))
 
 ############################################################################################
 # BlockMap and BlockDiagonalMap

@@ -1,7 +1,7 @@
 struct KhatriRaoMap{T,A<:Tuple{MapOrVecOrMat,MapOrVecOrMat}} <: LinearMap{T}
     maps::A
     function KhatriRaoMap{T,As}(maps::As) where {T,As<:Tuple{MapOrVecOrMat,MapOrVecOrMat}}
-        @assert promote_type(T, map(eltype, maps)...) == T  "eltype $(promote_type(map(eltype, maps)...)) cannot be promoted to $T in KhatriRaoMap constructor"
+        @assert promote_type(T, map(eltype, maps)...) == T  lazy"eltype $(promote_type(map(eltype, maps)...)) cannot be promoted to $T in KhatriRaoMap constructor"
         @inbounds size(maps[1], 2) == size(maps[2], 2) || throw(ArgumentError("matrices need equal number of columns"))
         new{T,As}(maps)
     end
@@ -22,8 +22,8 @@ khatrirao(A::MapOrVecOrMat, B::MapOrVecOrMat) =
 struct FaceSplittingMap{T,A<:Tuple{AbstractMatrix,AbstractMatrix}} <: LinearMap{T}
     maps::A
     function FaceSplittingMap{T,As}(maps::As) where {T,As<:Tuple{AbstractMatrix,AbstractMatrix}}
-        @assert promote_type(T, map(eltype, maps)...) == T  "eltype $(promote_type(map(eltype, maps)...)) cannot be promoted to $T in FaceSplittingMap constructor"
-        @inbounds size(maps[1], 1) == size(maps[2], 1) || throw(ArgumentError("matrices need equal number of rows, got $(size(maps[1], 1)) and $(size(maps[2], 1))"))
+        @assert promote_type(T, map(eltype, maps)...) == T  lazy"eltype $(promote_type(map(eltype, maps)...)) cannot be promoted to $T in FaceSplittingMap constructor"
+        @inbounds size(maps[1], 1) == size(maps[2], 1) || throw(ArgumentError(lazy"matrices need equal number of rows, got $(size(maps[1], 1)) and $(size(maps[2], 1))"))
         new{T,As}(maps)
     end
 end
