@@ -404,10 +404,10 @@ end
         T = eltype(M)
         for k in ((), 3)
             x, y = rand(T, size(M, 2), k...), rand(T, size(M, 1), k...)
-            P = @inferred LinearMaps.plan(L, x)
+            P = L.maps isa Tuple ? @inferred(LinearMaps.plan(L, x)) : LinearMaps.plan(L, x)
             @test size(P) == size(L) && eltype(P) == T
             for (Q, N, u, v) in ((P, M, x, y), (P', M', y, x), (transpose(P), transpose(M), y, x))
-                @test all(b -> any(a -> a === b, (P.source, P.dest)), (Q.source, Q.dest)) # shared storage
+                @test all(b -> any(a -> a === b, (P.buffers.source, P.buffers.dest)), (Q.buffers.source, Q.buffers.dest)) # shared storage
                 @test mul!(copy(v), Q, u) ≈ N * u
                 @test mul!(copy(v), Q, u, 2, 0) ≈ 2N * u
                 @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
@@ -439,6 +439,16 @@ end
     end
     @test issymmetric(LinearMaps.plan(W' * W, x)) && ishermitian(LinearMaps.plan(W' * W, x))
     @test occursin("5×5 LinearMaps.CompositeMap{Float64} with 3 maps", sprint(show, P))
+    # multiples of products
+    H = LinearMap{Float64}(cumsum!, (y, x) -> reverse!(cumsum!(y, reverse(x))), 500; ismutating=true)
+    for z in (rand(500), rand(500, 3))
+        K = 2D * H
+        for (Q, K) in ((LinearMaps.plan(K, z), K), (LinearMaps.plan(K, z)', K'))
+            @test mul!(copy(z), Q, z, 2, 3) ≈ mul!(copy(z), K, z, 2, 3)
+        end
+        @test alloc(copy(z), LinearMaps.plan(K, z), z, 2.0, 3.0) < 500
+    end
+    @test LinearMaps.plan(W, x) === W
     # wrong element type or number of columns
     @test_throws ArgumentError P * rand(ComplexF64, 5)
     @test_throws DimensionMismatch mul!(zeros(5, 4), LinearMaps.plan(L, X), rand(5, 4))

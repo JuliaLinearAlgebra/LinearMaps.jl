@@ -64,3 +64,7 @@ end
 
 _unsafe_mul!(Y, X::ScaledMap, c::Number) = _unsafe_mul!(Y, X.lmap, X.λ*c)
 _unsafe_mul!(Y, X::ScaledMap, c::Number, α, β) = _unsafe_mul!(Y, X.lmap, X.λ*c, α, β)
+
+for f in (:_plan, :_addresult)
+    @eval $f(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, $f(A.lmap, spec))
+end

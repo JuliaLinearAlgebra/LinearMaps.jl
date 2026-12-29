@@ -69,13 +69,6 @@ LinearAlgebra.transpose(::LinearMap)
 LinearAlgebra.adjoint(::LinearMap)
 ```
 
-Multiplying a product of linear maps requires storage for intermediate results. If a product
-is applied repeatedly, this storage can be allocated once and reused.
-
-```@docs
-LinearMaps.plan
-```
-
 ### `KroneckerMap` and `KroneckerSumMap`
 
 Types for representing Kronecker products and Kronecker sums, resp., lazily.
@@ -170,6 +163,15 @@ LinearAlgebra.mul!(::AbstractMatrix,::LinearMap,::Number,::Number,::Number)
 
 Applying the adjoint or transpose of `A` (if defined) to `x` works exactly
 as in the usual matrix case: `transpose(A) * x` and `mul!(y, A', x)`, for instance.
+
+### Planned multiplication
+
+The multiplication of some linear maps requires storage for intermediate results. If a linear
+map is applied repeatedly, this storage can be allocated once and reused.
+
+```@docs
+LinearMaps.plan
+```
 
 ### Conversion methods
 

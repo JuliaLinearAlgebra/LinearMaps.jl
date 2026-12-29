@@ -408,6 +408,7 @@ end
 include("transpose.jl") # transposing linear maps
 include("wrappedmap.jl") # wrap a matrix of linear map in a new type, thereby allowing to alter its properties
 include("left.jl") # left multiplication by a matrix/transpose or adjoint vector
+include("plan.jl") # linear maps with storage for intermediate results
 include("functionmap.jl") # using a function as linear map
 include("uniformscalingmap.jl") # the uniform scaling map, to be able to make linear combinations of LinearMap objects and multiples of I
 include("linearcombination.jl") # defining linear combinations of linear maps
