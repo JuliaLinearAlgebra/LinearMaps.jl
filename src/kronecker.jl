@@ -4,7 +4,7 @@ struct KroneckerMap{T, As<:LinearMapTupleOrVector} <: LinearMap{T}
         @assert length(maps) > 0 "KroneckerMap constructor needs at least one LinearMap"
         # maps are constructed during multiplication, so let the compiler elide this for tuples
         all(A -> promote_type(T, eltype(A)) == T, maps) ||
-            error("eltypes $(map(eltype, maps)) cannot be promoted to $T in KroneckerMap constructor")
+            error(lazy"eltypes $(map(eltype, maps)) cannot be promoted to $T in KroneckerMap constructor")
         return new{T,typeof(maps)}(maps)
     end
 end
@@ -120,7 +120,7 @@ end
 
 struct KronPower{p}
     function KronPower(p::Integer)
-        p > 1 || throw(ArgumentError("the Kronecker power is only defined for exponents larger than 1, got $p"))
+        p > 1 || throw(ArgumentError(lazy"the Kronecker power is only defined for exponents larger than 1, got $p"))
         return new{p}()
     end
 end
@@ -300,7 +300,7 @@ struct KroneckerSumMap{T, As<:Tuple{LinearMap, LinearMap}} <: LinearMap{T}
             throw(ArgumentError("operators need to be square in Kronecker sums"))
         for TA in Base.Iterators.map(eltype, maps)
             promote_type(T, TA) == T ||
-                error("eltype $TA cannot be promoted to $T in KroneckerSumMap constructor")
+                error(lazy"eltype $TA cannot be promoted to $T in KroneckerSumMap constructor")
         end
         return new{T, typeof(maps)}(maps)
     end
@@ -404,7 +404,7 @@ end
 
 struct KronSumPower{p}
     function KronSumPower(p::Integer)
-        p > 1 || throw(ArgumentError("the Kronecker sum power is only defined for exponents larger than 1, got $p"))
+        p > 1 || throw(ArgumentError(lazy"the Kronecker sum power is only defined for exponents larger than 1, got $p"))
         return new{p}()
     end
 end

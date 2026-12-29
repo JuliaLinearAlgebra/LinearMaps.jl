@@ -82,20 +82,20 @@ function _withfunction(apply, Ac::AdjointFunctionMap)
     ishermitian(A) && return apply(A.f, false)
     A.fc !== nothing && return apply(A.fc, false)
     issymmetric(A) && return apply(A.f, true)
-    error("adjoint not implemented for $A")
+    error(lazy"adjoint not implemented for $A")
 end
 function _withfunction(apply, At::TransposeFunctionMap)
     A = At.lmap
     (issymmetric(A) || (isreal(A) && ishermitian(A))) && return apply(A.f, false)
     A.fc !== nothing && return apply(A.fc, !isreal(A))
     ishermitian(A) && return apply(A.f, true)
-    error("transpose not implemented for $A")
+    error(lazy"transpose not implemented for $A")
 end
 
 # check the result of an out-of-place function
 function _checklength(y, m)
     length(y) == m ||
-        throw(DimensionMismatch("function returned $(length(y)) elements, expected $m"))
+        throw(DimensionMismatch(lazy"function returned $(length(y)) elements, expected $m"))
     return y
 end
 
@@ -103,7 +103,7 @@ for Typ in (FunctionMap, AdjointFunctionMap, TransposeFunctionMap)
     @eval function Base.:(*)(A::$Typ, x::AbstractVector)
         M, N = size(A)
         length(x) == N ||
-            throw(DimensionMismatch("second dimension of A, $N, does not match length of x, $(length(x))"))
+            throw(DimensionMismatch(lazy"second dimension of A, $N, does not match length of x, $(length(x))"))
         return _withfunction(A) do f, c
             z = c ? conj(x) : x
             if MulStyle(A) === TwoArg()

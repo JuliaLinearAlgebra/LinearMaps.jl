@@ -25,7 +25,7 @@ function _reverse(A, dims::Integer)
     elseif dims == 2
         return EmbeddedMap(A, size(A), axes(A, 1), reverse(axes(A, 2)))
     else
-        throw(ArgumentError("invalid dims argument to reverse, should be 1 or 2, got $dims"))
+        throw(ArgumentError(lazy"invalid dims argument to reverse, should be 1 or 2, got $dims"))
     end
 end
 _reverse(A, ::Colon) = EmbeddedMap(A, size(A), map(reverse, axes(A))...)
@@ -33,7 +33,7 @@ _reverse(A, dims::NTuple{1,Integer}) = _reverse(A, first(dims))
 function _reverse(A, dims::NTuple{M,Integer}) where {M}
     dimrev = ntuple(k -> k in dims, 2)
     if 2 < M || M != sum(dimrev)
-        throw(ArgumentError("invalid dimensions $dims in reverse!"))
+        throw(ArgumentError(lazy"invalid dimensions $dims in reverse!"))
     end
     ax = ntuple(k -> dimrev[k] ? reverse(axes(A, k)) : axes(A, k), 2)
     return EmbeddedMap(A, size(A), ax...)
@@ -45,7 +45,7 @@ function check_index(index::AbstractVector{Int}, dimA::Int, dimB::Int)
     allunique(index) || throw(ArgumentError("index vector contains duplicates"))
     minimum(index) <= 0 && throw(ArgumentError("minimal index is below 1"))
     maximum(index) > dimB && throw(ArgumentError(
-        "maximal index $(maximum(index)) exceeds dimension $dimB"
+        lazy"maximal index $(maximum(index)) exceeds dimension $dimB"
         ))
     # _isvalidstep(index) || throw(ArgumentError("non-monotone index set"))
     nothing

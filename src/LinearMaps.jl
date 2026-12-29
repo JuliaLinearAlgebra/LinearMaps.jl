@@ -74,8 +74,7 @@ Base.length(A::LinearMap) = prod(size(A))
 _iscompatible((A, B)) = size(A, 2) == size(B, 1)
 function check_dim_mul(A, B)
     _iscompatible((A, B)) ||
-        throw(DimensionMismatch("second dimension of left factor, $(size(A, 2)), " *
-            "does not match first dimension of right factor, $(size(B, 1))"))
+        throw(DimensionMismatch(lazy"second dimension of left factor, $(size(A, 2)), does not match first dimension of right factor, $(size(B, 1))"))
     return nothing
 end
 # check dimension consistency for multiplication C = A*B
@@ -83,7 +82,7 @@ function check_dim_mul(C, A, B)
     mA, nA = size(A) # A always has two dimensions
     mB, nB = size(B, 1), size(B, 2)
     (mB == nA && size(C, 1) == mA && size(C, 2) == nB) ||
-        throw(DimensionMismatch("A has size ($mA,$nA), B has size ($mB,$nB), C has size $(size(C))"))
+        throw(DimensionMismatch(lazy"A has size ($mA,$nA), B has size ($mB,$nB), C has size $(size(C))"))
     return nothing
 end
 
@@ -196,7 +195,7 @@ julia> mul!(Y, A, b)
 function mul!(y::AbstractVecOrMat, A::LinearMap, s::Number)
     size(y) == size(A) ||
         throw(
-            DimensionMismatch("y has size $(size(y)), A has size $(size(A))."))
+            DimensionMismatch(lazy"y has size $(size(y)), A has size $(size(A))."))
     return _unsafe_mul!(y, A, s)
 end
 
@@ -259,7 +258,7 @@ julia> mul!(Y, A, b, 2, 1)
 function mul!(y::AbstractMatrix, A::LinearMap, s::Number, α::Number, β::Number)
     size(y) == size(A) ||
         throw(
-            DimensionMismatch("y has size $(size(y)), A has size $(size(A))."))
+            DimensionMismatch(lazy"y has size $(size(y)), A has size $(size(A))."))
     return _unsafe_mul!(y, A, s, α, β)
 end
 

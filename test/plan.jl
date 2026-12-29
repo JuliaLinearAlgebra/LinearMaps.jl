@@ -4,6 +4,38 @@ iip(M) = LinearMap{eltype(M)}((y, x) -> mul!(y, M, x), (y, x) -> mul!(y, M', x),
 oop(M) = LinearMap{eltype(M)}(x -> M * x, x -> M' * x, size(M)...; ismutating=false)
 alloc(y, L, x, αβ...) = (mul!(y, L, x, αβ...); @allocated mul!(y, L, x, αβ...))
 
+# custom map x -> A * (B * x), as described in the documentation
+struct TwoStepMap{T,M<:Matrix{T}} <: LinearMap{T}
+    A::M
+    B::M
+end
+Base.size(L::TwoStepMap) = (size(L.A, 1), size(L.B, 2))
+twostep!(y, A, B, z, x) = mul!(y, A, mul!(view(z, 1:size(B, 1), axes(x)[2:end]...), B, x))
+LinearMaps._plan(L::TwoStepMap, spec) =
+    LinearMaps._buffered(L, (; z = LinearMaps._allocate(spec, size(L.B, 1))), spec)
+LinearMaps._buffered_mul!(y, L::TwoStepMap, buffers, x) = twostep!(y, L.A, L.B, buffers.z, x)
+for (Map, f) in ((:AdjointMap, :adjoint), (:TransposeMap, :transpose))
+    @eval LinearMaps._plan(L::LinearMaps.$Map{<:Any,<:TwoStepMap}, spec) = $f(LinearMaps._plan(L.lmap, spec))
+    @eval LinearMaps._buffered_mul!(y, L::LinearMaps.$Map{<:Any,<:TwoStepMap}, buffers, x) =
+        twostep!(y, $f(L.lmap.B), $f(L.lmap.A), buffers.z, x)
+end
+
+@testset "plans for custom maps" begin
+    A, B = rand(ComplexF64, 4, 7), rand(ComplexF64, 7, 5)
+    L, M = TwoStepMap(A, B), A * B
+    for k in ((), 3)
+        x, y = rand(ComplexF64, 5, k...), rand(ComplexF64, 4, k...)
+        P = LinearMaps.plan(L, x)
+        for (Q, N, u, v) in ((P, M, x, y), (P', M', y, x), (transpose(P), transpose(M), y, x),
+                                (transpose(P'), conj(M), x, y), (LinearMaps.plan(L', y), M', y, x))
+            @test Q isa LinearMaps.BufferedMap
+            @test mul!(copy(v), Q, u) ≈ N * u
+            @test mul!(copy(v), Q, u, 2, 3) ≈ 2N * u + 3v
+            @test Matrix(Q) ≈ N
+        end
+    end
+end
+
 @testset "plans for scaled maps" begin
     D = LinearMap(Diagonal(rand(500)))
     H = LinearMap{Float64}(cumsum!, (y, x) -> reverse!(cumsum!(y, reverse(x))), 500; ismutating=true)
