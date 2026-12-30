@@ -220,6 +220,37 @@ plan_parts(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, plan(A.lmap, sp
 _addresult(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, _addresult(A.lmap, spec))
 
 ############################################################################################
+# LinearCombination
+############################################################################################
+
+plan_parts(A::LinearCombination{T}, spec) where {T} =
+    LinearCombination{T}(map(L -> plan(L, spec), A.maps))
+# storage for one summand, unless all maps can add to the output
+allocate_buffers(A::LinearCombination, spec) =
+    _mulstyle(A.maps) === ThreeArg() ? (; summand = allocate(spec, maximum(size(A)))) : (;)
+MulStyle(::LinearCombination, ::NamedTuple) = FiveArg()
+
+function buffered_mul!(y, A::LinearCombination, buffers, x)
+    _unsafe_mul!(y, first(A.maps), x)
+    length(A.maps) == 1 && return y
+    return __mul!(y, _tail(A.maps), x, true, _viewlike(buffers.summand, y))
+end
+function buffered_mul!(y, A::LinearCombination, buffers, x, α, β)
+    z = _viewlike(buffers.summand, y)
+    if iszero(β)
+        _unsafe_mul!(y, first(A.maps), x, α, β)
+        return length(A.maps) == 1 ? y : __mul!(y, _tail(A.maps), x, α, z)
+    else
+        isone(β) || rmul!(y, β)
+        return __mul!(y, A.maps, x, α, z)
+    end
+end
+_unsafe_mul!(Y, A::BufferedMap{<:Any,<:Any,<:Any,<:LinearCombination}, s::Number) =
+    _unsafe_mul!(Y, A.map, s)
+_unsafe_mul!(Y, A::BufferedMap{<:Any,<:Any,<:Any,<:LinearCombination}, s::Number, α, β) =
+    _unsafe_mul!(Y, A.map, s, α, β)
+
+############################################################################################
 # CompositeMap
 ############################################################################################
 
