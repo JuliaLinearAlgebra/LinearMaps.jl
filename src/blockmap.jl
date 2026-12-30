@@ -307,6 +307,12 @@ function _transblockmul!(y, A, x::Number, α, β, transform)
 end
 function _transblockmul!(y, A, x, α, β, transform)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    needs_storage = MulStyle(A) === ThreeArg() && (!iszero(β) || length(A.rows) > 1)
+    return needs_storage ?
+        __transblockmul!(y, A, x, α, β, transform, similar(y)) :
+        __transblockmul!(y, A, x, α, β, transform, nothing)
+end
+function __transblockmul!(y, A, x, α, β, transform, z)
     maps, xinds, yinds = A.maps, A.rowranges, A.colranges
     mapind = 0
     for (i, row) in enumerate(A.rows)
@@ -314,8 +320,9 @@ function _transblockmul!(y, A, x, α, β, transform)
         for _ in 1:row
             mapind += 1
             yrow = selectdim(y, 1, yinds[mapind])
+            zrow = isnothing(z) ? nothing : selectdim(z, 1, yinds[mapind])
             # the first block row of A fills all of y, subsequent ones are added
-            _unsafe_mul!(yrow, transform(maps[mapind]), xrow, α, i == 1 ? β : true)
+            _tilemul!(yrow, transform(maps[mapind]), xrow, α, i == 1 ? β : true, zrow)
         end
     end
     return y
@@ -423,8 +430,15 @@ function _blockscaling!(y, A, x::Number, α, β)
     return y
 end
 function _blockscaling!(y, A, x, α, β)
+    iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
+    return MulStyle(A) === ThreeArg() && !iszero(β) ?
+        __blockscaling!(y, A, x, α, β, similar(y)) :
+        __blockscaling!(y, A, x, α, β, nothing)
+end
+function __blockscaling!(y, A, x, α, β, z)
     for (yind, map, xind) in zip(A.rowranges, A.maps, A.colranges)
-        _unsafe_mul!(selectdim(y, 1, yind), map, selectdim(x, 1, xind), α, β)
+        zi = isnothing(z) ? nothing : selectdim(z, 1, yind)
+        _tilemul!(selectdim(y, 1, yind), map, selectdim(x, 1, xind), α, β, zi)
     end
     return y
 end

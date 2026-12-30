@@ -213,6 +213,32 @@ function buffered_mul!(y, Ac::ConjugateMap, buffers, x)
 end
 
 ############################################################################################
+# BlockMap and BlockDiagonalMap
+############################################################################################
+
+plan_parts(A::BlockMap{T}, spec) where {T} =
+    BlockMap{T}(map(L -> plan(L, spec), A.maps), A.rows)
+plan_parts(A::BlockDiagonalMap{T}, spec) where {T} =
+    BlockDiagonalMap{T}(map(L -> plan(L, spec), A.maps))
+# storage for the action of one block, unless all blocks can add to the output
+allocate_buffers(A::Union{BlockMap,BlockDiagonalMap}, spec) =
+    MulStyle(A) === ThreeArg() ? (; block = allocate(spec, maximum(size(A)))) : (;)
+MulStyle(::Union{BlockMap,BlockDiagonalMap}, ::NamedTuple) = FiveArg()
+
+buffered_mul!(y, A::BlockMap, buffers, x, α=true, β=false) =
+    __blockmul!(y, A, x, α, β, _viewlike(buffers.block, y))
+buffered_mul!(y, A::TransposeMap{<:Any,<:BlockMap}, buffers, x, α=true, β=false) =
+    __transblockmul!(y, A.lmap, x, α, β, transpose, _viewlike(buffers.block, y))
+buffered_mul!(y, A::AdjointMap{<:Any,<:BlockMap}, buffers, x, α=true, β=false) =
+    __transblockmul!(y, A.lmap, x, α, β, adjoint, _viewlike(buffers.block, y))
+buffered_mul!(y, A::BlockDiagonalMap, buffers, x, α=true, β=false) =
+    __blockscaling!(y, A, x, α, β, _viewlike(buffers.block, y))
+
+const BufferedBlockMap = BufferedMap{<:Any,<:Any,<:Any,<:Union{BlockMap,TransposeMap{<:Any,<:BlockMap},AdjointMap{<:Any,<:BlockMap},BlockDiagonalMap}}
+_unsafe_mul!(Y, A::BufferedBlockMap, s::Number) = _unsafe_mul!(Y, A.map, s)
+_unsafe_mul!(Y, A::BufferedBlockMap, s::Number, α, β) = _unsafe_mul!(Y, A.map, s, α, β)
+
+############################################################################################
 # ScaledMap
 ############################################################################################
 
