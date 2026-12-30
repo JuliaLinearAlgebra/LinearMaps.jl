@@ -242,3 +242,64 @@ function _columnwise_plan(A::CompositeMap{T}, x, ::Val{add}) where {T,add}
     P = _buffered(A, allocate_buffers(A, spec), spec)
     return add ? _addresult(P, spec) : P
 end
+
+############################################################################################
+# KroneckerMap and KroneckerSumMap
+############################################################################################
+
+const KroneckerProducts = Union{Tuple{KroneckerMap,Vararg{KroneckerMap}},AbstractVector{<:KroneckerMap}}
+plan(L::CompositeMap{<:Any,<:KroneckerProducts}, spec::StorageSpec) = _usemixedproduct(L) ?
+    plan(_mixedproduct(L), spec) : invoke(plan, Tuple{LinearMap,StorageSpec}, L, spec)
+
+# adjoints are of a different type for noncommuting numbers, and outer products of vectors
+# don't need storage
+_needsplan(L::KroneckerMap, ::StorageSpec{S}) where {S} = S <: RealOrComplex && length(L.maps) > 1
+_needsplan(::KroneckerMap{<:Any,<:Tuple{VectorMap,Union{VectorMap,AdjOrTransVectorMap}}}, ::StorageSpec) = false
+
+# Nested products A ⊗ B of two maps, where the second one is the remaining product. B is
+# applied to p * k columns, and transpose(A) to matrices with q rows. The storage for n * k
+# numbers is the smaller one of the two possible intermediate results, which is the same for
+# the adjoint.
+function _kronsizes(A, B)
+    (ma, na), (mb, nb) = size(A), size(B)
+    if A isa UniformScalingMap || B isa UniformScalingMap
+        return ma, mb, 0
+    elseif nb * ma == mb * na # different order for the adjoint
+        return max(ma, na), max(mb, nb), nb * ma
+    else
+        return nb * ma < mb * na ? (ma, nb, nb * ma) : (na, mb, mb * na)
+    end
+end
+function plan_parts(L::KroneckerMap{T}, spec::StorageSpec{S}) where {T,S}
+    _needsplan(L, spec) || return L
+    A, B = _splitkron(L)
+    p, q, _ = _kronsizes(A, B)
+    k = prod(spec.dims)
+    return KroneckerMap{T}((plan(A, StorageSpec{S}(spec.x, (q,))), plan(B, StorageSpec{S}(spec.x, (p * k,)))))
+end
+function allocate_buffers(L::KroneckerMap, spec)
+    _needsplan(L, spec) || return (;)
+    n = last(_kronsizes(L.maps...))
+    return (; storage = allocate(vector_spec(spec), n * prod(spec.dims)))
+end
+buffered_mul!(y, L::KroneckerMap, buffers, x) = _kronmul!(y, L, x, buffers.storage)
+
+# applied to matrices column by column
+plan(L::KroneckerSumMap, spec::MatrixSpec) = plan(L, vector_spec(spec))
+function plan_parts(L::KroneckerSumMap{T}, spec::StorageSpec{S}) where {T,S}
+    S <: RealOrComplex || return L
+    A, B = L.maps
+    return KroneckerSumMap{T}((plan(A, StorageSpec{S}(spec.x, (size(B, 1),))), plan(B, StorageSpec{S}(spec.x, (size(A, 1),)))))
+end
+function allocate_buffers(L::KroneckerSumMap, spec::StorageSpec{S}) where {S}
+    S <: RealOrComplex || return (;)
+    A, B = L.maps
+    return (; storage = _similar(spec.x, S, MulStyle(B) === ThreeArg() ? size(B, 1) : 0, size(A, 1)))
+end
+function buffered_mul!(y, L::KroneckerSumMap, buffers, x)
+    A, B = L.maps
+    X, Y = reshape(x, (size(B, 1), size(A, 1))), reshape(y, (size(B, 1), size(A, 1)))
+    _unsafe_mul!(Y, X, transpose(A))
+    muladd!(MulStyle(B), Y, B, X, true, buffers.storage)
+    return y
+end
