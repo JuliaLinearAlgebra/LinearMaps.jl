@@ -146,8 +146,9 @@ function buffered_mul! end
 MulStyle(A::LinearMap, buffers::NamedTuple) = ThreeArg()
 MulStyle(A::Union{TransposeMap,AdjointMap}, buffers::NamedTuple) = MulStyle(A.lmap, buffers)
 MulStyle(A::ConjugateMap, buffers::NamedTuple) = ThreeArg()
+# storage for the result is sufficient for adding to the output
 MulStyle(A::BufferedMap) =
-    haskey(A.buffers, :result) ? ThreeArg() : MulStyle(A.map, A.buffers)
+    haskey(A.buffers, :result) ? FiveArg() : MulStyle(A.map, A.buffers)
 
 # storage for the result of either A or A' for adding to the output, unless this is supported
 _addresult(A::LinearMap, spec) =
@@ -189,7 +190,7 @@ for (Map, Arr) in ((:BufferedMap, AbstractVector), (:(BufferedMap{<:Any,<:Any,2}
         iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
         _check_plan(A, x)
         buffers = map(z -> _columns(z, x), A.buffers)
-        if MulStyle(A) === FiveArg()
+        if !haskey(buffers, :result) && MulStyle(A) === FiveArg()
             buffered_mul!(y, A.map, buffers, x, α, β)
         elseif iszero(β)
             _buffered_mul!(y, A.map, buffers, x)
