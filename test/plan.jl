@@ -156,3 +156,20 @@ end
     @test_throws DimensionMismatch mul!(zeros(5, 4), LinearMaps.plan(L, X), rand(5, 4))
     @test_throws DimensionMismatch P * rand(6)
 end
+
+@testset "plans as part of other maps" begin
+    A, B, C = rand(300, 300), rand(300, 300), rand(300, 300)
+    W = LinearMap(C)
+    for k in ((), 3)
+        P = LinearMaps.plan(iip(A) * iip(B), rand(300, k...))
+        @test LinearMaps.plan(P, rand(300, k...)) === P
+        # storage for the result is contained in P
+        for (L, M) in ((P + W, A * B + C), (W + P, A * B + C), ([P; P], [A * B; A * B]))
+            x, y = rand(300, k...), rand(size(L, 1), k...)
+            @test mul!(copy(y), L, x) ≈ M * x
+            @test mul!(copy(y), L, x, 2, 3) ≈ 2M * x + 3y
+            @test alloc(copy(y), L, x) < 2000 # less than the shortest vector
+            @test alloc(copy(y), L, x, 2.0, 3.0) < 2000
+        end
+    end
+end
