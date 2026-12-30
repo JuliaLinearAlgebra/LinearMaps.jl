@@ -213,11 +213,16 @@ function buffered_mul!(y, Ac::ConjugateMap, buffers, x)
 end
 
 ############################################################################################
-# ScaledMap
+# ScaledMap, WrappedMap and EmbeddedMap, which forward to the map they contain
 ############################################################################################
 
-plan_parts(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, plan(A.lmap, spec))
-_addresult(A::ScaledMap{T}, spec) where {T} = ScaledMap{T}(A.λ, _addresult(A.lmap, spec))
+_replacemap(A::ScaledMap{T}, L) where {T} = ScaledMap{T}(A.λ, L)
+_replacemap(A::WrappedMap{T}, L) where {T} = WrappedMap{T}(L; issymmetric = A._issymmetric,
+    ishermitian = A._ishermitian, isposdef = A._isposdef)
+_replacemap(A::EmbeddedMap, L) = EmbeddedMap(L, A.dims, A.rows, A.cols)
+const ForwardingMap = Union{ScaledMap,WrappedMap{<:Any,<:LinearMap},EmbeddedMap}
+plan_parts(A::ForwardingMap, spec) = _replacemap(A, plan(A.lmap, spec))
+_addresult(A::ForwardingMap, spec) = _replacemap(A, _addresult(A.lmap, spec))
 
 ############################################################################################
 # CompositeMap
