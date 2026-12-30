@@ -48,20 +48,33 @@ Base.transpose(K::FaceSplittingMap) = khatrirao(map(transpose, K.maps)...)
 LinearMaps.MulStyle(::Union{KhatriRaoMap,FaceSplittingMap}) = FiveArg()
 
 _unsafe_mul!(y, K::Union{KhatriRaoMap,FaceSplittingMap}, x::AbstractVector) =
-    _unsafe_mul!(y, K, x, true, false)
-function _unsafe_mul!(y, K::KhatriRaoMap, x::AbstractVector, α, β)
+    _khatrimul!(y, K, x, true, false)
+_unsafe_mul!(y, K::Union{KhatriRaoMap,FaceSplittingMap}, x::AbstractVector, α, β) =
+    _khatrimul!(y, K, x, α, β)
+
+function _khatrimul!(y, K::KhatriRaoMap, x, α, β, storage = nothing)
     A, B = K.maps
     Y = reshape(y, (size(B, 1), size(A, 1)))
     if size(B, 1) <= size(A, 1)
-        mul!(Y, convert(Matrix, B * Diagonal(x)), transpose(A), α, β)
+        Z = _scalecolumns(storage, B, Diagonal(x))
+        mul!(Y, Z, transpose(A), α, β)
     else
-        mul!(Y, B, transpose(convert(Matrix, A * transpose(Diagonal(x)))), α, β)
+        Z = _scalecolumns(storage, A, transpose(Diagonal(x)))
+        mul!(Y, B, transpose(Z), α, β)
     end
     return y
 end
-function _unsafe_mul!(y, K::FaceSplittingMap, x::AbstractVector, α, β)
+_scalecolumns(::Nothing, A, D) = convert(Matrix, A * D)
+# copying is much faster than multiplying for sparse matrices
+_scalecolumns(storage::AbstractVector, A, D) = rmul!(copyto!(_kronstorage(storage, storage, size(A)), A), D)
+_scalecolumns(storage::AbstractVector, A::VecOrMatMap, D) = _scalecolumns(storage, A.lmap, D)
+_scalecolumns(storage::AbstractVector, A::LinearMap, D) =
+    _unsafe_mul!(_kronstorage(storage, storage, size(A)), A, D)
+
+function _khatrimul!(y, K::FaceSplittingMap, x, α, β, storage = nothing)
     A, B = K.maps
-    Z = B * reshape(x, (size(B, 2), size(A, 2)))
+    Z = _kronstorage(storage, y, size(A))
+    mul!(Z, B, reshape(x, (size(B, 2), size(A, 2))))
     LinearAlgebra._rmul_or_fill!(y, β)
     @inbounds for i in axes(A, 2)
         @simd for m in eachindex(y)

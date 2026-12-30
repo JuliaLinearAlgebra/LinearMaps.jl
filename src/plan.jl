@@ -303,3 +303,16 @@ function buffered_mul!(y, L::KroneckerSumMap, buffers, x)
     muladd!(MulStyle(B), Y, B, X, true, buffers.storage)
     return y
 end
+
+############################################################################################
+# KhatriRaoMap and FaceSplittingMap
+############################################################################################
+
+# applied to matrices column by column
+plan(K::Union{KhatriRaoMap,FaceSplittingMap}, spec::MatrixSpec) = plan(K, vector_spec(spec))
+# sufficient for both K and K'
+allocate_buffers(K::Union{KhatriRaoMap,FaceSplittingMap}, spec) =
+    (; storage = allocate(spec, prod(size(first(K.maps)))))
+MulStyle(::Union{KhatriRaoMap,FaceSplittingMap}, ::NamedTuple) = FiveArg()
+buffered_mul!(y, K::Union{KhatriRaoMap,FaceSplittingMap}, buffers, x, α=true, β=false) =
+    _khatrimul!(y, K, x, α, β, buffers.storage)
