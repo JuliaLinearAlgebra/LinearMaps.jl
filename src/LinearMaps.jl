@@ -57,6 +57,8 @@ MulStyle(::TwoArg, ::TwoArg) = TwoArg()
 MulStyle(::LinearMap) = ThreeArg() # default
 MulStyle(::AbstractVecOrMat) = FiveArg()
 MulStyle(::AbstractQ) = ThreeArg()
+# mul! with triangular matrices uses BLAS only for overwriting the output
+MulStyle(::LinearAlgebra.UpperOrLowerTriangular) = ThreeArg()
 MulStyle(A::LinearMap, As::LinearMap...) = MulStyle(MulStyle(A), MulStyle(As...))
 # combined MulStyle of a collection of maps; avoid splatting of (potentially long) vectors
 _mulstyle(maps::LinearMapTuple) = MulStyle(maps...)
