@@ -274,3 +274,31 @@ end
         @test alloc(Y, L, X) <= 64
     end
 end
+
+@testset "multiplication of Kronecker products and sums from the left" begin
+    iip(M) = LinearMap{eltype(M)}((y, x) -> mul!(y, M, x), (y, x) -> mul!(y, M', x), size(M)...; ismutating=true)
+    alloc(Y, X, L, αβ...) = (mul!(Y, X, L, αβ...); @allocated mul!(Y, X, L, αβ...))
+    quats(m, n) = [quat(rand(4)...) for _ in 1:m, _ in 1:n]
+    Id(n) = Matrix(1.0I, n, n)
+    for random in ((m, n) -> rand(ComplexF64, m, n), quats)
+        A, B, C, D, E = random(4, 3), random(2, 5), random(2, 3), random(3, 3), random(4, 4)
+        maps = Any[(LinearMap(A) ⊗ B, kron(A, B)), (LinearMap(B) ⊗ A, kron(B, A)),
+                    (LinearMap(A) ⊗ B ⊗ C, kron(A, B, C)), (LinearMap(A) ⊗ LinearMap(2I, 3), kron(A, 2Id(3))),
+                    (LinearMap(2I, 3) ⊗ LinearMap(A), kron(2Id(3), A)), (LinearMap(D) ⊕ E, kron(D, Id(4)) + kron(Id(3), E)),
+                    (LinearMap(A[:, 1]) ⊗ LinearMap(B), kron(A[:, 1:1], B))]
+        random === quats || push!(maps, (iip(A) ⊗ iip(B), kron(A, B)),
+                    (iip(D) ⊕ LinearMap(E), kron(D, Id(4)) + kron(Id(3), E)))
+        for (L, M) in maps, k in (1, 3)
+            X, Y, Z = random(k, size(M, 1)), random(k, size(M, 2)), random(k + 2, size(M, 1))
+            @test mul!(copy(Y), X, L) ≈ X * M
+            @test mul!(copy(Y), X, L, 2, 3) ≈ 2X * M + 3Y
+            # rows are not contiguous
+            @test mul!(copy(Y), view(Z, 2:k+1, :), L) ≈ Z[2:k+1, :] * M
+            @test mul!(copy(Y), view(Z, 2:k+1, :), L, 2, 3) ≈ 2Z[2:k+1, :] * M + 3Y
+        end
+    end
+    # one intermediate array at most
+    A, B, X = rand(20, 20), rand(20, 20), rand(30, 400)
+    @test alloc(copy(X), X, LinearMap(A) ⊗ B, 2.0, 3.0) < 1.5sizeof(X)
+    @test alloc(copy(X), X, LinearMap(A) ⊕ B, 2.0, 3.0) < 0.5sizeof(X)
+end
