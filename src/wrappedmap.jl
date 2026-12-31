@@ -76,6 +76,16 @@ for In in (AbstractVector, AbstractMatrix, Number)
     end
 end
 
+# scaling doesn't require storage, in contrast to adding to the output
+const TriangularMap{T} = WrappedMap{T,<:LinearAlgebra.UpperOrLowerTriangular}
+for In in (:AbstractVector, :AbstractMatrix)
+    @eval function _unsafe_mul!(y, A::TriangularMap, x::$In, α, β)
+        (iszero(β) && !iszero(α)) || return _unsafe_mul!(y, _unwrap(A), x, α, β)
+        _unsafe_mul!(y, A, x)
+        return isone(α) ? y : rmul!(y, α)
+    end
+end
+
 # combine LinearMap and Matrix objects: linear combinations and map composition
 Base.:(+)(A₁::LinearMap, A₂::Union{AbstractMatrix,AbstractQ}) = +(A₁, WrappedMap(A₂))
 Base.:(+)(A₁::Union{AbstractMatrix,AbstractQ}, A₂::LinearMap) = +(WrappedMap(A₁), A₂)

@@ -146,3 +146,22 @@ end
         end
     end
 end
+
+@testset "plans for triangular matrices" begin
+    A = rand(ComplexF64, 200, 200)
+    for T in (UpperTriangular(A), UnitLowerTriangular(A)), k in ((), 3)
+        L = LinearMap(T)
+        x, y = rand(ComplexF64, 200, k...), rand(ComplexF64, 200, k...)
+        P = LinearMaps.plan(L, x)
+        @test keys(P.buffers) == (:result,)
+        for (Q, M) in ((L, T), (L', T'), (P, T), (P', T'))
+            @test mul!(copy(y), Q, x) ≈ M * x
+            @test mul!(copy(y), Q, x, 2, 0) ≈ 2M * x
+            @test mul!(copy(y), Q, x, 0, 2) ≈ 2y
+            @test mul!(copy(y), Q, x, 2, 3) ≈ 2M * x + 3y
+        end
+        @test alloc(copy(y), P, x, 2.0, 3.0) < 1000 # less than the shortest vector
+        @test alloc(copy(y), P', x, 2.0, 3.0) < 1000
+        @test mul!(copy(y), L + L', x, 2, 3) ≈ 2(T * x + T' * x) + 3y
+    end
+end
