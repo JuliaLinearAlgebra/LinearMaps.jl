@@ -455,3 +455,80 @@ function _unsafe_mul!(y, L::KroneckerSumMap, x::AbstractVector)
     _unsafe_mul!(Y, B, X, true, true)
     return y
 end
+
+###############
+# multiplication by a matrix from the left
+###############
+
+# The generic fallback works with X' and Y', whose columns are not contiguous in memory, so
+# reshaping them would prevent the use of BLAS.
+function _unsafe_mul!(Y::StridedMatrix, X::StridedMatrix, L::Union{KroneckerMap,KroneckerSumMap})
+    _isreshapable(Y, X, L) ||
+        return invoke(_unsafe_mul!, Tuple{Any,AbstractMatrix,LinearMap}, Y, X, L)
+    return _leftkronmul!(Y, X, L, true, false)
+end
+function _unsafe_mul!(Y::StridedMatrix, X::StridedMatrix, L::Union{KroneckerMap,KroneckerSumMap}, α, β)
+    _isreshapable(Y, X, L) ||
+        return invoke(_unsafe_mul!, Tuple{Any,AbstractMatrix,LinearMap,Any,Any}, Y, X, L, α, β)
+    return _leftkronmul!(Y, X, L, α, β)
+end
+_isreshapable(Y, X, L) = vec(Y) isa StridedVector && vec(X) isa StridedVector &&
+    !any(A -> A isa Union{VectorMap,AdjOrTransVectorMap}, L.maps)
+
+function _leftkronmul!(Y, X, L::KroneckerMap, α, β)
+    require_one_based_indexing(Y, X)
+    length(L.maps) == 1 && return _leftmul!(Y, X, first(L.maps), α, β)
+    commutative = _iscommutative(X, L) && α isa RealOrComplex
+    if size(X, 1) == 1 && commutative
+        _unsafe_mul!(vec(Y), transpose(L), vec(X), α, β)
+        return Y
+    end
+    A, B = _splitkron(L)
+    (ma, na), (mb, nb), k = size(A), size(B), size(X, 1)
+    # X is considered as an array of size (k, mb, ma), and Y as an array of size (k, nb, na)
+    if A isa UniformScalingMap && commutative
+        _leftmul_blocks!(Y, X, B, ma, α * A.λ, β)
+    elseif B isa UniformScalingMap && commutative
+        _leftmul!(_reshape(Y, (k * nb, na)), _reshape(X, (k * mb, ma)), A, α * B.λ, β)
+    # minimize intermediate memory allocation, but keep the order if numbers may not commute
+    elseif mb * na <= nb * ma || !commutative
+        temp = similar(Y, (k * mb, na))
+        _unsafe_mul!(temp, _reshape(X, (k * mb, ma)), A)
+        _leftmul_blocks!(Y, _reshape(temp, (k, mb * na)), B, na, α, β)
+    else
+        temp = similar(Y, (k, nb * ma))
+        _leftmul_blocks!(temp, X, B, ma, true, false)
+        _leftmul!(_reshape(Y, (k * nb, na)), _reshape(temp, (k * nb, ma)), A, α, β)
+    end
+    return Y
+end
+
+_leftmul!(Y, X, A, α, β) =
+    isone(α) && iszero(β) ? _unsafe_mul!(Y, X, A) : _unsafe_mul!(Y, X, A, α, β)
+# multiply p consecutive blocks of columns of X by A
+function _leftmul_blocks!(Y, X, A, p, α, β)
+    m, n = size(A)
+    for j in 1:p
+        @views _leftmul!(Y[:, (j-1)*n+1:j*n], X[:, (j-1)*m+1:j*m], A, α, β)
+    end
+    return Y
+end
+
+function _leftkronmul!(Y, X, L::KroneckerSumMap, α, β)
+    require_one_based_indexing(Y, X)
+    if size(X, 1) == 1 && _iscommutative(X, L) && α isa RealOrComplex
+        _unsafe_mul!(vec(Y), transpose(L), vec(X), α, β)
+        return Y
+    end
+    A, B = L.maps
+    ma, mb, k = size(A, 1), size(B, 1), size(X, 1)
+    Xr, Yr = _reshape(X, (k * mb, ma)), _reshape(Y, (k * mb, ma))
+    if MulStyle(A) === FiveArg()
+        _leftmul_blocks!(Y, X, B, ma, α, β)
+        _leftmul!(Yr, Xr, A, α, true)
+    else # A can't add to the output without storage
+        _leftmul!(Yr, Xr, A, α, β)
+        _leftmul_blocks!(Y, X, B, ma, α, true)
+    end
+    return Y
+end
