@@ -164,6 +164,28 @@ LinearAlgebra.mul!(::AbstractMatrix,::LinearMap,::Number,::Number,::Number)
 Applying the adjoint or transpose of `A` (if defined) to `x` works exactly
 as in the usual matrix case: `transpose(A) * x` and `mul!(y, A', x)`, for instance.
 
+### Planned multiplication
+
+The multiplication of some linear maps requires storage for intermediate results. If a linear
+map is applied repeatedly, this storage can be allocated once and reused.
+
+```@docs
+LinearMaps.plan
+```
+
+The following functions can be used to support plans for custom map types, see
+[Planned multiplication](@ref planned_multiplication).
+
+```@docs
+LinearMaps.allocate_buffers
+LinearMaps.buffered_mul!
+LinearMaps.allocate
+LinearMaps.plan_parts
+LinearMaps.adjoint_buffers
+LinearMaps.vector_spec
+LinearMaps.MatrixSpec
+```
+
 ### Conversion methods
 
 * `Array`, `Matrix` and associated `convert` methods

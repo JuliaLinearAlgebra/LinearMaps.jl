@@ -155,13 +155,17 @@ end
 _unsafe_mul!(y, A::CompositeMap, x::AbstractVector) = _compositemul!(y, A, x)
 function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix)
     return _usebuffers(A, x) ?
-        _generic_map_mul!(y, BufferedCompositeMap(A, x, false), x) :
+        _generic_map_mul!(y, _columnwise_plan(A, x, Val(false)), x) :
         _compositemul!(y, A, x)
 end
 function _unsafe_mul!(y, A::CompositeMap, x::AbstractMatrix, α, β)
     iszero(α) && return LinearAlgebra._rmul_or_fill!(y, β)
-    _usebuffers(A, x) &&
-        return _generic_map_mul!(y, BufferedCompositeMap(A, x, !iszero(β)), x, α, β)
+    if _usebuffers(A, x)
+        # function maps can't add to their output
+        return iszero(β) ?
+            _generic_map_mul!(y, _columnwise_plan(A, x, Val(false)), x, α, β) :
+            _generic_map_mul!(y, _columnwise_plan(A, x, Val(true)), x, α, β)
+    end
     z = foldl((z, L) -> _intermediate(nothing, L, z), _front(A.maps), init=x)
     return _unsafe_mul!(y, last(A.maps), z, α, β)
 end
@@ -226,31 +230,4 @@ function _usebuffers(A::CompositeMap{T}, x) where {T}
     S = promote_type(T, eltype(x))
     # all intermediate results need to have the same eltype
     return all(L -> _iscolumnwise(L) && promote_type(eltype(L), eltype(x)) == S, A.maps)
-end
-
-struct BufferedCompositeMap{T,C<:CompositeMap{T},V,W} <: LinearMap{T}
-    map::C
-    source::V
-    dest::V
-    result::W
-end
-function BufferedCompositeMap(A::CompositeMap{T}, x, add) where {T}
-    S = promote_type(T, eltype(x))
-    source, dest = map(n -> _similar(x, S, n), _workspace_rows(A.maps))
-    # function maps can't add to their output
-    result = add ? _similar(x, S, size(A, 1)) : nothing
-    return BufferedCompositeMap{T,typeof(A),typeof(source),typeof(result)}(A, source, dest, result)
-end
-Base.size(A::BufferedCompositeMap) = size(A.map)
-
-_unsafe_mul!(y, A::BufferedCompositeMap, x::AbstractVector) =
-    __compositemul!(y, A.map.maps, x, A.source, A.dest)
-function _unsafe_mul!(y, A::BufferedCompositeMap, x::AbstractVector, α, β)
-    if iszero(β)
-        _unsafe_mul!(y, A, x)
-        return isone(α) ? y : rmul!(y, α)
-    end
-    z = _unsafe_mul!(A.result, A, x)
-    y .= y .* β .+ z .* α
-    return y
 end

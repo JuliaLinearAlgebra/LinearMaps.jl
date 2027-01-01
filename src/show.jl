@@ -23,6 +23,7 @@ end
 function _show(io::IO, A::Union{AdjointMap,TransposeMap,WrappedMap,EmbeddedMap}, i)
     " of\n" * map_show(io, A.lmap, i+2)
 end
+_show(io::IO, A::BufferedMap, i) = " of\n" * map_show(io, A.map, i+2)
 _show(io::IO, A::InverseMap, i) = " of\n" * map_show(io, A.A, i+2)
 function _show(io::IO, A::BlockMap, i)
     nrows = length(A.rows)
